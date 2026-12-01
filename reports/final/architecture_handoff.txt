@@ -44,8 +44,9 @@ BUSINESS CONTEXT FROM THE GUIDE
 The proposed Music Taste Assistant turns a listener-reviewed playlist and stated
 goal into an explainable music queue. Listeners can correct the taste summary,
 set hard exclusions, refine results in conversation, and manage saved data.
-Production streaming integration, audio playback, payment, advertising, and
-automatic preference capture are outside the proposed demo scope.
+The browser currently includes an in-browser YouTube queue/playback experience.
+Production streaming-service integration, persisted playback/impression history,
+payment, advertising, and automatic preference capture are outside scope.
 
 The draft's proposed acceptance targets are unverified: recorded consent before
 import/persistence; deletion of saved listener data within 24 hours; visible
@@ -80,9 +81,12 @@ CURRENT IMPLEMENTED SYSTEM
 2. Application and models
    - The browser and FastAPI service coordinate recommendation/chat requests.
    - The configured demo generation/planning path calls a Cloudflare Worker.
-   - Ollama with nomic-embed-text:v1.5 is configured for local embeddings, but
-     it is not currently the generation model and no embedding/vector retrieval
-     pipeline is implemented.
+   - Ollama with nomic-embed-text:v1.5 is configured for local embeddings.
+     setup can optionally run embed_catalog.py to store 768-dimensional catalog
+     track vectors in PostgreSQL pgvector and create an HNSW cosine index.
+     The API can retrieve candidate IDs and hydrate them through DuckDB. This is
+     optional catalog retrieval, not the base demo, and Ollama is not the
+     generation model.
    - A local-only or hybrid model deployment is an architectural option, not
      current behavior. It would require separate generation-model configuration,
      capability testing, hardware/capacity, and operational support.
@@ -147,11 +151,10 @@ The following are draft architectural decisions, not implementation:
      joins to user identity/profile straightforward. JSONB is optional for
      bounded auxiliary metadata; it is not required for message or memory text.
      Avro is for Kafka event contracts, not opaque persistent chat documents.
-   - pgvector is a proposed PostgreSQL extension for semantic search over topic
-     memories only. It is not installed/configured in this project. Verify it is
-     available in the chosen PostgreSQL deployment. Start with exact search and
-     ordinary owner/expiry indexes; add HNSW or IVFFlat only if benchmarks show
-     a need. Validate model/vector dimensions and versions.
+   - pgvector is implemented for optional catalog candidate retrieval. A separate
+     pgvector topic-memory design remains proposed and is not installed or wired
+     in the conversation path. Verify deployment support and validate
+     model/vector dimensions and versions before adding it.
    - For a request, the authenticated API filters to the user's own unexpired
      memories, ranks a small set by semantic similarity plus recency,
      confidence, and importance, and combines them with recent messages. Send
@@ -241,9 +244,9 @@ WRITING / AI-AGENT GUIDANCE
 - Preserve evidence qualifiers: counts are from a local snapshot; no measured
   production latency, freshness SLA, Kafka consumer lag, memory retrieval, or
   retention behavior is established.
-- Do not claim a vector database is deployed. pgvector is only a proposed option
-  for topic-memory embeddings; the current Ollama embedding setup has no index
-  or retrieval path.
+- Do not claim topic-memory pgvector is deployed. Optional catalog pgvector
+  retrieval is implemented and can be selected by setup; conversation topic
+  memory and its vector index remain proposed.
 - Do not put user/conversation rows in the catalog backup/reload lifecycle.
 - Keep model access behind the API, enforce authenticated owner scope before
   retrieval, and keep profile/conversation schemas out of generic model SQL.

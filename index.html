@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=journey-3">
+    <link rel="stylesheet" href="./styles.css?v=journey-4">
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js"></script>
 </head>
@@ -40,6 +40,9 @@
                 class="tab-active px-4 py-2 text-xs font-semibold rounded-lg text-white transition flex items-center space-x-2" role="tab" aria-selected="true">
                 <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
                 <span>Discover</span>
+            </button>
+            <button id="tabBtnListen" onclick="switchTab('listen')" class="px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center space-x-2" role="tab" aria-selected="false">
+                <i class="fa-solid fa-headphones" aria-hidden="true"></i><span>Listen</span>
             </button>
             <button id="tabBtnChat" onclick="switchTab('chat')" 
                 class="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-700 transition flex items-center space-x-2 border border-slate-700" role="tab" aria-selected="false">
@@ -88,6 +91,7 @@
         </div>
     </main>
 
+    <div id="appWorkspace" class="app-workspace flex-1 hidden" data-view="prototype">
     <!-- Goal Queue -->
     <main id="prototypeTabView" class="hidden flex-1 grid grid-cols-1 lg:grid-cols-12 lg:items-start gap-5 p-4 sm:p-6 max-w-screen-2xl mx-auto w-full" role="tabpanel" aria-labelledby="tabBtnPrototype">
         
@@ -245,7 +249,7 @@
         </section>
 
         <!-- Right Column: Results & AI Queue -->
-        <section class="lg:col-span-7 space-y-5 flex flex-col">
+        <section class="results-column lg:col-span-7 space-y-5 flex flex-col">
             
             <!-- Output Panel -->
             <div class="results-panel glass-panel rounded-2xl p-4 sm:p-5 min-h-[24rem] flex-1 flex flex-col shadow-xl">
@@ -395,8 +399,8 @@
     <main id="chatTabView" class="chat-layout hidden flex-1 grid grid-cols-1 xl:grid-cols-12 gap-5 p-4 sm:p-6 max-w-screen-2xl mx-auto w-full" role="tabpanel" aria-labelledby="tabBtnChat">
         
         <!-- Left Column: Synchronized Recommender Context & Taste Notes -->
-        <section class="xl:col-span-4 space-y-4 flex flex-col">
-            <details class="chat-context">
+        <section class="chat-sidebar xl:col-span-4 space-y-4 flex flex-col">
+            <details class="chat-context" open>
                 <summary><span><i class="fa-solid fa-sliders" aria-hidden="true"></i> Session & preferences <span id="chatPendingBadge" class="chat-pending" role="status"></span></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
                 <div class="chat-context-content">
             <!-- Context Card -->
@@ -446,9 +450,10 @@
                             Listener controlled
                         </span>
                     </div>
-                    <p class="text-[11px] text-slate-400 leading-relaxed">
-                        Confirm suggestions before they shape your recommendations.
-                    </p>
+                    <label class="auto-confirm-setting">
+                        <input id="autoConfirmPreferences" type="checkbox" onchange="setAutoConfirmPreferences(this.checked)">
+                        <span><strong>Auto-confirm preferences</strong><small>Apply new suggestions without review. Save your profile to keep them for this session.</small></span>
+                    </label>
                     <div class="space-y-1.5">
                         <h4 class="text-[10px] font-semibold uppercase tracking-wider text-amber-300">To review</h4>
                         <div id="pendingTasteNotesContainer" class="space-y-1.5 min-h-[32px] p-2 bg-slate-900/80 border border-slate-800 rounded-lg">
@@ -486,14 +491,13 @@
             <div class="px-5 py-3.5 border-b border-slate-700 flex justify-between items-center bg-slate-800/95">
                 <div class="flex items-center space-x-3">
                     <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-purple-600 to-blue-500 flex items-center justify-center text-white text-xs shadow-md">
-                        <i class="fa-solid fa-sparkles"></i>
+                        <i class="fa-solid fa-music" aria-hidden="true"></i>
                     </div>
                     <div>
                         <h2 class="text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5">
                             Music chat
-                            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
                         </h2>
-                        <p class="text-[10px] text-slate-400">Explore your taste and your queue</p>
+                        <p id="chatModelStatus" class="text-[10px] text-slate-400" role="status">Connecting to the chat service...</p>
                     </div>
                 </div>
                 <button onclick="clearChatHistory()" class="text-slate-400 hover:text-slate-200 text-xs px-2.5 py-1 rounded bg-slate-700/50 hover:bg-slate-700 transition">
@@ -526,7 +530,7 @@
             <div id="chatMessagesContainer" class="flex-1 p-5 overflow-y-auto space-y-4 max-h-[min(50vh,500px)]">
                 <div class="flex items-start space-x-3">
                     <div class="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-white text-[11px] flex-shrink-0 mt-0.5 shadow">
-                        <i class="fa-solid fa-headphones"></i>
+                        <i class="fa-solid fa-music" aria-hidden="true"></i>
                     </div>
                     <div class="bg-slate-900/90 border border-slate-700/80 rounded-2xl rounded-tl-none p-3.5 text-xs text-slate-200 max-w-xl space-y-2 shadow-sm">
                         <p class="leading-relaxed">
@@ -537,6 +541,12 @@
                         </p>
                     </div>
                 </div>
+            </div>
+
+            <div id="chatTypingIndicator" class="chat-typing hidden" role="status" aria-label="Assistant is thinking">
+                <span class="chat-typing-avatar"><i class="fa-solid fa-music" aria-hidden="true"></i></span>
+                <span class="chat-typing-bubble" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="sr-only">Assistant is thinking</span>
             </div>
 
             <!-- Chat Input Bar -->
@@ -552,13 +562,34 @@
                 </form>
                 <div class="flex items-center justify-between mt-2 px-1 text-[10px] text-slate-400">
                     <span>AI-powered chat • Read-only music catalog access</span>
-                    <span id="chatTypingIndicator" class="hidden text-purple-400 font-mono animate-pulse">
-                        <i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Thinking...
-                    </span>
                 </div>
             </div>
         </section>
     </main>
+
+    <main id="listenTabView" class="listen-layout hidden" role="tabpanel" aria-labelledby="tabBtnListen">
+        <div class="listen-placeholder glass-panel rounded-2xl">Select a track below to open the YouTube player.</div>
+        <section class="listen-controls glass-panel rounded-2xl">
+            <p class="eyebrow">FOCUSED LISTENING</p>
+            <h2>Now playing</h2>
+            <p id="listenCurrentTrack" class="listen-current">Choose a track from your queue.</p>
+            <div class="listen-timeline">
+                <div class="listen-times"><span id="listenElapsed">0:00</span><span id="listenDuration">0:00</span></div>
+                <input id="listenSeek" type="range" min="0" max="0" value="0" aria-label="Seek in current video" onpointerdown="YOUTUBE_SEEKING = true" onpointerup="YOUTUBE_SEEKING = false" onpointercancel="YOUTUBE_SEEKING = false" onblur="YOUTUBE_SEEKING = false" onchange="YOUTUBE_SEEKING = false; seekYouTubeTrack(this.value)" disabled>
+            </div>
+            <div class="listen-actions">
+                <button id="listenRestart" type="button" onclick="restartYouTubeTrack()" disabled><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Restart</button>
+                <button id="listenSkip" type="button" onclick="skipCurrentYouTubeTrack()" disabled><i class="fa-solid fa-forward-step" aria-hidden="true"></i> Skip</button>
+                <button id="listenShuffle" type="button" onclick="toggleYouTubeShuffle()" aria-pressed="false"><i class="fa-solid fa-shuffle" aria-hidden="true"></i> Shuffle</button>
+                <button id="listenRepeat" type="button" onclick="toggleYouTubeRepeat()" aria-pressed="false"><i class="fa-solid fa-repeat" aria-hidden="true"></i> Repeat queue</button>
+            </div>
+        </section>
+        <section class="listen-queue glass-panel rounded-2xl">
+            <div class="listen-queue-heading"><div><p class="eyebrow">YOUR LISTENING SESSION</p><h2>Up next</h2></div><span id="listenQueueCount"></span></div>
+            <div id="listenQueueList" class="listen-queue-list"></div>
+        </section>
+    </main>
+    </div>
 
     <!-- Footer -->
     <footer class="app-footer py-3 px-4 text-center text-xs text-slate-500">
@@ -567,6 +598,6 @@
 
     </footer>
 
-    <script src="./app.js?v=journey-3" defer></script>
+    <script src="./app.js?v=journey-4" defer></script>
 </body>
 </html>

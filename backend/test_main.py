@@ -356,7 +356,7 @@ class ReadOnlyQueryValidationTests(unittest.TestCase):
 
         self.assertEqual(
             response,
-            {"result": {"reply": "Hello!"}, "catalog": [], "catalog_source": "none"},
+            {"result": {"reply": "Hello!"}, "catalog": [], "catalog_source": "none", "model": CHAT_MODEL},
         )
         query.assert_not_called()
         duckdb_query.assert_not_called()
@@ -992,6 +992,7 @@ class ReadOnlyQueryValidationTests(unittest.TestCase):
         self.assertEqual(worker.call_count, 2)
         self.assertEqual(worker.call_args_list[0].kwargs["model"], CHAT_MODEL)
         self.assertEqual(worker.call_args_list[1].kwargs["model"], "gemma")
+        self.assertEqual(response["model"], "gemma")
 
     def test_recommendation_retries_with_chat_model_when_completion_is_empty(self) -> None:
         request = AssistantRequest(

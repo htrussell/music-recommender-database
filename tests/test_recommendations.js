@@ -11,7 +11,9 @@ function loadApp(storage = new Map()) {
             YT: { Player: function(id, options) { this.events = options.events; this.destroy = () => {}; this.playVideo = () => {}; } },
             location: { origin: "http://localhost:8000" },
             innerWidth: 1200,
-            innerHeight: 900
+            innerHeight: 900,
+            setInterval: () => 1,
+            clearInterval: () => {}
         },
         console,
         URL,
@@ -32,7 +34,7 @@ function loadApp(storage = new Map()) {
                 if (!elements.has(id)) {
                     const classes = new Set();
                     elements.set(id, {
-                        value: "", checked: true, scrollIntoView() {}, focus() {}, setAttribute() {},
+                        value: "", checked: true, dataset: {}, scrollIntoView() {}, focus() {}, setAttribute() {}, removeAttribute() {},
                         getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, bottom: 225, width: 400, height: 225 }),
                         classList: {
                             add: (...names) => names.forEach(name => classes.add(name)),
@@ -53,6 +55,115 @@ function loadApp(storage = new Map()) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8"), context);
     return context;
 }
+
+test("switching tabs keeps the same YouTube player alive", () => {
+    const app = loadApp();
+    const result = vm.runInContext(`(() => {
+        let destroyed = 0;
+        const player = { destroy: () => destroyed++ };
+        YOUTUBE_PLAYER = player;
+        switchTab("chat");
+        switchTab("listen");
+        switchTab("prototype");
+        return { same: YOUTUBE_PLAYER === player, destroyed };
+    })()`, app);
+    assert.equal(result.same, true);
+    assert.equal(result.destroyed, 0);
+});
+
+test("shuffle preserves finished tracks as partial results arrive and repeat starts a fresh cycle", () => {
+    const app = loadApp();
+    const result = vm.runInContext(`(() => {
+        YOUTUBE_PREVIEW_QUEUE = [{id:"a", title:"A", artist:"Artist"}, {id:"b", title:"B", artist:"Artist"}];
+        YOUTUBE_QUEUE_BUILDING = true;
+        const opened = [];
+        openYouTubePreview = (index, autoplay) => opened.push([YOUTUBE_PREVIEW_QUEUE[index].id, autoplay]);
+        toggleYouTubeShuffle();
+        YOUTUBE_QUEUE_STATES.set("a", "finished");
+        advanceYouTubeQueue("a");
+        YOUTUBE_QUEUE_STATES.set("b", "skipped");
+        toggleYouTubeRepeat();
+        advanceYouTubeQueue("b");
+        const waiting = YOUTUBE_WAITING_AFTER_ID;
+        YOUTUBE_PREVIEW_QUEUE.push({id:"c", title:"C", artist:"Artist"});
+        advanceYouTubeQueue("b");
+        YOUTUBE_QUEUE_STATES.set("c", "finished");
+        YOUTUBE_QUEUE_BUILDING = false;
+        advanceYouTubeQueue("c");
+        return { opened, waiting, remainingStates: YOUTUBE_QUEUE_STATES.size };
+    })()`, app);
+    assert.deepEqual(Array.from(result.opened.slice(0, 2), entry => Array.from(entry)), [["b", true], ["c", true]]);
+    assert.equal(result.opened.length, 3);
+    assert.ok(["a", "b", "c"].includes(result.opened[2][0]));
+    assert.equal(result.opened[2][1], true);
+    assert.equal(result.waiting, "b");
+    assert.equal(result.remainingStates, 0);
+});
+
+test("queue advancement recovers when a partial rerender removes the active track", () => {
+    const app = loadApp();
+    const result = vm.runInContext(`(() => {
+        YOUTUBE_PREVIEW_QUEUE = [{id:"next", title:"Next", artist:"Artist"}];
+        let opened;
+        openYouTubePreview = (index, autoplay) => { opened = [YOUTUBE_PREVIEW_QUEUE[index].id, autoplay]; };
+        advanceYouTubeQueue("removed");
+        return opened;
+    })()`, app);
+    assert.deepEqual(Array.from(result), ["next", true]);
+});
+
+test("listening progress and seek use the current player", () => {
+    const app = loadApp();
+    const result = vm.runInContext(`(() => {
+        const calls = [];
+        YOUTUBE_PLAYER = { getDuration: () => 180, getCurrentTime: () => 45, seekTo: (...args) => calls.push(args) };
+        updateYouTubeProgress();
+        seekYouTubeTrack(80);
+        restartYouTubeTrack();
+        return { calls, duration: document.getElementById("listenDuration").textContent,
+            elapsed: document.getElementById("listenElapsed").textContent,
+            disabled: document.getElementById("listenSeek").disabled };
+    })()`, app);
+    assert.deepEqual(Array.from(result.calls, call => Array.from(call)), [[80, true], [0, true]]);
+    assert.equal(result.duration, "3:00");
+    assert.equal(result.elapsed, "0:45");
+    assert.equal(result.disabled, false);
+});
+
+test("auto-confirm applies only new suggestions and typing clears after the response", async () => {
+    const app = loadApp();
+    const result = await vm.runInContext(`(async () => {
+        showToast = () => {};
+        appendMessageToFeed = () => {};
+        PENDING_TASTE_INSIGHTS = ["old"];
+        setAutoConfirmPreferences(true);
+        let resolve;
+        requestChatResponse = () => new Promise(done => { resolve = done; });
+        document.getElementById("chatTextInput").value = "I like jazz";
+        const pending = sendChatMessage();
+        const thinking = !document.getElementById("chatTypingIndicator").classList.contains("hidden");
+        resolve({reply:"Great", extracted_taste_insights:["jazz", "old", "jazz"]});
+        await pending;
+        return { thinking, finished: document.getElementById("chatTypingIndicator").classList.contains("hidden"),
+            confirmed: CONFIRMED_TASTE_INSIGHTS, pending: PENDING_TASTE_INSIGHTS,
+            stored: sessionStorage.getItem("autoConfirmPreferences") };
+    })()`, app);
+    assert.equal(result.thinking, true);
+    assert.equal(result.finished, true);
+    assert.deepEqual(Array.from(result.confirmed), ["jazz"]);
+    assert.deepEqual(Array.from(result.pending), ["old"]);
+    assert.equal(result.stored, "1");
+});
+
+test("chat model label uses the model that actually produced the reply", async () => {
+    const app = loadApp();
+    const label = await vm.runInContext(`(async () => {
+        fetch = async () => ({ok:true, json:async () => ({result:{reply:"Hi"}, model:"gemma"})});
+        await requestAiJson("system", "hello", "chat");
+        return document.getElementById("chatModelStatus").textContent;
+    })()`, app);
+    assert.equal(label, "Last AI reply: gemma");
+});
 
 test("YouTube preview embeds only validated results and escapes result labels", async () => {
     const app = loadApp();

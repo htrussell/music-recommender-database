@@ -1,14 +1,13 @@
 # Music Recommender — Data Architecture Blueprint
 
-> **Status:** Living architecture draft · **Evidence snapshot:** 2026-10-16
+> **Status:** Living architecture draft · **Evidence snapshot:** 2026-12-01
 > **Purpose:** Document the working system as it exists today, distinguish implemented
 > behavior from proposed architecture, and keep the blueprint easy to revise as the
 > system evolves. The source of truth for current behavior remains the code and
 > configuration linked throughout this document.
 
-This blueprint uses the 15-section outline in
-[`final_project_instructions.txt`](./final_project_instructions.txt). The initial
-relational model is also captured in [`ERD.pdf`](../ERD.pdf). The eight entities in
+This blueprint uses the 15-section architecture outline. The initial relational
+model is also captured in [`ERD.pdf`](../ERD.pdf). The eight entities in
 that drawing are present in the transformation output and PostgreSQL loader.
 
 ## 1. Executive summary
@@ -32,18 +31,19 @@ A DuckDB FastAPI service exposes a small set of parameterized catalog tools. The
 application may use a read-only PostgreSQL query path if DuckDB is unavailable or
 a requested operation is unsupported. Playlist and taste-profile context is held
 in the browser session, not persisted in the music database. Ollama and
-`nomic-embed-text:v1.5` are configured for local embeddings, but no embedding
-generation, vector index, or vector retrieval pipeline is implemented in the
-current catalog path. A proposed future retrieval path can embed listener goals
-and catalog text with Nomic, store 768-dimensional track embeddings in PostgreSQL
-with `pgvector`, and return only candidate track IDs. DuckDB would then remain
-authoritative for catalog facts: it would hydrate and filter candidate IDs by
+`nomic-embed-text:v1.5` are configured for local embeddings, and setup can
+optionally build a PostgreSQL `pgvector` catalog index. The base demo does not
+create that index unless semantic retrieval is selected. When built, the API embeds
+a listener goal, queries 768-dimensional track embeddings in PostgreSQL, and
+returns candidate IDs. DuckDB remains authoritative for catalog facts: it hydrates
+and filters candidate IDs by
 artist, genre, duration, audio features, explicitness, and exclusions. The AI
 model would rank the merged candidates but would not receive a direct database
 connection or generate catalog SQL. Architecturally, the API/catalog could instead run on a
 local server and call a local generation model (for example, Ollama), use cloud
 models, or use a hybrid. A fully local model-serving mode is a deployment option,
-not a current feature: Ollama is currently configured only for embeddings.
+not a current feature: Ollama is used for optional catalog embeddings, while text
+generation remains on the configured Cloudflare Worker.
 
 The proposed product goal is to turn a listener-reviewed playlist and stated
 intent into a usable, explainable queue. The listener should be able to inspect
@@ -54,7 +54,9 @@ manage their data; the product owner is the proposed sponsor. These are business
 requirements for the target experience, not a description of all current demo
 behavior. Production streaming-service integration, audio playback, payments,
 advertising, and fully automated preference capture are outside the proposed
-demo scope. The import mechanism beyond the current YouTube/normalized-JSON demo
+demo scope. The browser also implements a local demo playback/queue experience;
+production streaming-service integration and persistent playback history remain
+outside current scope. The import mechanism beyond the current YouTube/normalized-JSON demo
 path remains a team decision.
 
 The current demo can import a public YouTube playlist through `yt-dlp` and can
@@ -79,9 +81,9 @@ experiments; explicitly saved PostgreSQL queues with ordered tracks and reason
 provenance; and a proposed analytical model that can be extended later.
 
 **Not implemented today:** persistent user accounts/profiles, Kafka producers or
-consumers for user events, Avro schemas/registry, playback or impression events,
+consumers for user events, Avro schemas/registry, production playback/impression events,
 feedback capture, online learning, scheduled/CDC catalog ingestion, a deployed
-vector store, durable conversation logs or topic memories, structured
+topic-memory vector store, durable conversation logs or topic memories, structured
 model-invocation telemetry, and a production analytics warehouse. The
 profile/event, conversation-memory, and telemetry designs below are targets, not
 current capabilities.
@@ -95,7 +97,7 @@ current capabilities.
 | SC5 (target) | Authenticated users can load/update only their own persistent profile, saved playlists, and explicitly saved queues; profile lookup target <100 ms. | **Architecture specified, not implemented:** no authentication integration or user-serving schema exists. |
 | SC6 (target) | Eligible user mutations produce versioned events; consumer lag p95 <5 seconds, with no lost event across API/broker failure and duplicate-safe processing. | **Architecture specified, not implemented:** outbox/Kafka/Avro/consumer path remains future work; measure under failure tests. |
 | SC7 (target) | Every model call has a correlation ID and records task/provider/model, observed duration, outcome, and retries; telemetry must not persist raw prompts, completions, credentials, or catalog result bodies. | **Architecture specified, not implemented:** current app has limited warning/error logs but no structured invocation telemetry, metrics backend, or durable telemetry topic. |
-| SC8 (target) | Recent conversation history is retrievable only by its owner; aged logs are distilled into useful topic memories or discarded, and both logs and memories are deleted by configured expiry. | **Architecture specified, not implemented:** no conversation store, pgvector extension, memory retrieval, retention scheduler, or deletion workflow exists. |
+| SC8 (target) | Recent conversation history is retrievable only by its owner; aged logs are distilled into useful topic memories or discarded, and both logs and memories are deleted by configured expiry. | **Architecture specified, not implemented:** no conversation store, topic-memory schema, memory retrieval, retention scheduler, or deletion workflow exists. PostgreSQL pgvector is available only as an optional catalog-retrieval feature. |
 | SC9 (target) | Record explicit consent before playlist import or preference persistence; process a listener deletion request and remove saved profile, playlist, queue, conversation, and derived data within 24 hours in the demo environment. | **Not implemented or verified:** no consent record, consent gate, or end-to-end deletion workflow is documented; 24-hour deletion is a proposed acceptance target. |
 | SC10 (target) | Every imported playlist row is accepted or shown to the listener with a duplicate, unsupported, incomplete, or other validation reason; silently dropped rows are not acceptable. | **Not implemented or verified:** current importer normalizes returned entries, but no per-row review/outcome contract is documented. |
 | SC11 (target) | For a reviewed 100-track playlist, return an explainable queue within 5 seconds in at least 95% of test runs, respect all hard exclusions, and identify the playlist or confirmed-preference signal supporting each recommendation. | **Not verified:** existing catalog latency targets are unmeasured; end-to-end queue timing, reason provenance, and hard-exclusion tests are required. |
@@ -300,7 +302,7 @@ Target listener flow (proposed, not implemented):
 | Event consumer/archive (target) | Idempotent consumption, derived profile/analytics updates, Avro event files in HDFS, compacted Parquet for DuckDB. | Proposed only; no current consumer or archive writer. |
 | Conversation/memory store (target) | Separate PostgreSQL `conversation_data` schema for short-lived messages and compact topic memories; pgvector for memory embeddings. | Proposed only; no durable transcripts, embedding generation, vector search, expiry, or deletion workflow. |
 | Cloudflare Worker / Workers AI | Chat, recommendation, and catalog-tool/SQL planning. | External model execution; prompts and selected rows are sent there. Gemma 4 ranks queues and Granite 4.0 H-Micro serves chat and planning. Legacy model keys remain available only for compatibility. |
-| Ollama | Serves the configured local `nomic-embed-text:v1.5` embedding model. | Model is pulled/configured for embeddings; it is not currently the generation provider, and there is no vector ingestion/retrieval flow. |
+| Ollama | Serves the configured local `nomic-embed-text:v1.5` embedding model. | Optional setup pulls the model and `embed_catalog.py` can build catalog embeddings; it is not the generation provider. |
 | Local model runtime (deployment option) | Could host recommendation/chat/planning models beside the API and catalog. | Not currently wired for generation. Requires sufficient CPU/GPU memory and throughput, model lifecycle/updates, monitoring, and model capability checks; local deployment reduces third-party prompt transfer but does not itself provide authentication, privacy controls, or availability. |
 | Optional MusicBrainz export | A user-supplied MusicBrainz PostgreSQL database can be exported to a compact Parquet matching index. | Optional; not downloaded/imported by this repository. |
 | Kafka, ZooKeeper, Spark, HDFS, Jupyter | Compose services for experiments and optional paths. | Not connected to the primary catalog/recommendation data path. |
@@ -356,7 +358,7 @@ may be null unless their source data and transformation happen to populate them.
 ### Data source inventory and observed volumes
 
 Counts and sizes below were measured from this local repository snapshot on
-2026-10-16. Parquet sizes are Zstandard-compressed file sizes; bytes per row are
+2026-12-01. Parquet sizes are Zstandard-compressed file sizes; bytes per row are
 rough storage estimates, not logical record sizes. Monthly growth is **unknown**:
 these are static downloaded snapshots, and no refresh history is maintained.
 
@@ -372,7 +374,7 @@ these are static downloaded snapshots, and no refresh history is maintained.
 | Genre (`genre`) | Track labels, album labels, artist tags | 90,603 | 1,078,276 B | 11.9 | Unknown; snapshot |
 | Demo listener profile (proposed only) | `music_streaming_habits_2026.csv` | 4,000 | 340,693 B CSV | 85.2 | Static seed; no growth history |
 
-The eight outputs total about 13.8 MB (13.2 MiB) compressed. The separate
+The eight outputs total about 13.16 MB (12.55 MiB) compressed. The separate
 `music_streaming_habits_2026.csv` contains 4,000 rows but is **not** consumed by
 `transform_erd.py` or the recommender database; do not infer that it represents
 actual application interaction logs. Raw CSV sizes and source-record counts differ
@@ -429,7 +431,7 @@ telemetry pipeline is implemented.
 | User activity event history (target) | Kafka topics with Avro values; HDFS Avro archive; compacted Parquet for analytics | AP11 | Append-only integration/event contract; not the login-time state store; no producer/consumer/registry/archive implemented. |
 | Model invocation telemetry (target) | OpenTelemetry metrics/traces plus Avro Kafka topic, HDFS archive, and compacted Parquet | AP12 | Operational metrics/traces separated from durable analysis; no prompt/response capture or account IDs; pipeline not implemented. |
 | Conversation logs and topic memories (target) | PostgreSQL `conversation_data`; pgvector embeddings on topic memories | AP13 | Short-lived transcript plus compact decaying/expiring topic summaries; API-scoped retrieval; no durable chat or memory system implemented. |
-| Embeddings / semantic retrieval | None currently | None implemented | Ollama embedding model is configured only. No chunking unit, vector fields, vector dimensions, distance metric, index, or source-link contract exists; do not describe a vector database as deployed. |
+| Embeddings / semantic retrieval | Optional PostgreSQL `catalog_track_embedding` table with 768-dimensional vectors | Implemented when `setup.py` selects a subset/full pgvector build; optional endpoint hydrates candidates through DuckDB | The base demo is not configured to build embeddings until setup selects semantic retrieval. Catalog text hashes and HNSW cosine indexing are implemented; no conversation-memory vector store exists. |
 | Analytics | Source Parquet/SQL and notebooks; proposed star schema in Section 13 | AP4, AP8 | The repository has no production warehouse or persisted star-schema tables. |
 
 The stable source identity for tracks is the source `track_id`, retained across
@@ -1015,7 +1017,7 @@ under the approved policy.
 | Conversation history and AI topic memory (target) | PostgreSQL `conversation_data` schema; `pgvector` extension for topic-memory embeddings | User-scoped recent-message fetch, relational expiry/deletion, and semantic lookup of compact topic memories alongside profile data. Separate from reloadable catalog tables. | No transcript store or vector extension is deployed. Use separate roles and migrations; do not let the catalog loader touch user/conversation schemas. |
 | User activity/change stream (target) | Kafka topic(s) with Avro values and a schema registry | Ordered per-user event delivery to asynchronous consumers; Avro provides compact typed records and schema evolution. | Not a login-time store or a substitute for PostgreSQL. Kafka/Avro is a proposed extension, not wired today. |
 | Event archive / analytics (target) | Avro container files in HDFS; periodic compaction to Parquet | Retain typed raw events for bounded replay/audit, then use columnar Parquet for DuckDB analytics. DuckDB may read Avro files via its extension, but repeated analytics should query compacted Parquet. | No current consumer, archive, or event-derived warehouse. |
-| Model serving (demo) | Cloudflare Worker / Workers AI; Ollama configured for embeddings only | Hosted generation is currently wired; embedding model is local but not used by retrieval. | Cloud model calls require network access and introduce provider availability, latency, quota/cost, terms/data-retention, data-residency, model-version drift, and vendor-dependency considerations. Only selected prompt/context and catalog rows should be sent. |
+| Model serving (demo) | Cloudflare Worker / Workers AI; Ollama configured for optional catalog embeddings | Hosted generation is currently wired; Nomic embeddings are used only by an explicitly built pgvector catalog index. | Cloud model calls require network access and introduce provider availability, latency, quota/cost, terms/data-retention, data-residency, model-version drift, and vendor-dependency considerations. Only selected prompt/context and catalog rows should be sent. |
 | Fully local model serving (option) | API + local model runtime (e.g. Ollama) | Can keep prompts and catalog context on the local server and use local DuckDB/Parquet plus PostgreSQL fallback. | Future deployment option, not wired. Requires local generation model configuration, adequate hardware, operational monitoring/model updates, and validation that the model supports needed structured outputs/tool selection. |
 | Model telemetry (target) | OpenTelemetry Collector/metrics-trace backend; separate Kafka Avro topic → HDFS → Parquet | Operational health stays low-latency; compacted invocation summaries support DuckDB analysis without mixing telemetry with user profile state. | No instrumentation, Collector, backend, topic, or retention policy is implemented. |
 | Conversation vector index (target) | PostgreSQL `pgvector` on topic memories only | One database supports owner-scoped filters and memory retrieval; begin with exact search and add ANN index only after benchmarking. | No message-level embeddings by default; vector dimensions/model and retention remain to be selected. A separate vector DB is not justified until measured scale requires it. |
@@ -1220,9 +1222,11 @@ README as a possible future path for listener feedback; no schema registry,
 producer/consumer, or feedback table is implemented. The separate conversation
 path is a proposed user-serving retrieval flow, not a Kafka transcript stream.
 HDFS/Spark jobs and the legacy HDFS export are optional infrastructure and do not
-currently feed catalog queries. There is no vector embedding pipeline today:
-Ollama model initialization is present, but catalog records are not chunked or
-embedded and no conversation memories are stored.
+currently feed catalog queries. An optional embedding pipeline is implemented:
+`embed_catalog.py` creates catalog track text, calls Ollama, stores 768-dimensional
+vectors and text hashes in PostgreSQL, and creates an HNSW cosine index. It is not
+part of the base setup unless semantic retrieval is selected. Conversation memories
+and the associated topic-memory vector store remain unimplemented.
 
 ### Target user-profile and event pipeline (proposed)
 
@@ -1680,7 +1684,7 @@ not these analytics.
 | Album discovery | Album metadata, genre, review scores | `search_albums` DuckDB tool; PostgreSQL fallback if required | Implemented. |
 | Genre comparison | Aggregate catalog metrics | `compare_genres` DuckDB tool | Implemented. |
 | Direct-prompt title verification | Candidate titles/artist names against catalog; optional MusicBrainz index | API calls DuckDB verification; client uses resolved catalog identity | Implemented; matching can be approximate. |
-| Catalog semantic/vector retrieval | Listener goal and track-description embeddings; candidate track ID, snapshot ID, and cosine similarity | Proposed Ollama/Nomic embedding service and PostgreSQL `pgvector`; DuckDB hydrates and validates candidate facts | Proposed future only. Separate from current topic-memory design; pgvector provides candidate recall, while DuckDB remains the catalog system of record. |
+| Catalog semantic/vector retrieval | Listener goal and track-description embeddings; candidate track ID, snapshot ID, and cosine similarity | Implemented optionally: Ollama/Nomic, PostgreSQL `pgvector`, and the `/api/catalog/semantic-candidates` endpoint; DuckDB hydrates and validates candidate facts | Optional setup feature, separate from the proposed topic-memory design. |
 | Conversation continuity (target) | Recent owner-scoped messages plus relevant, unexpired topic summaries | API loads a bounded recent window and uses pgvector for topic-memory search; sends only selected context to model | Proposed only; short transcript TTL, topic consolidation at falloff, hard expiry/deletion for both layers. |
 | Listener analytics/personalization learning | No persisted interaction data | None | Out of scope until event capture/consent and governance exist. |
 | Model reliability/cost/latency analytics (target) | Sanitized invocation events; provider usage only when reported | OpenTelemetry operational metrics/traces; Kafka `model-telemetry` → HDFS Avro → compacted Parquet/DuckDB | Proposed only; no structured invocation telemetry, collector, topic, archive, or dashboard today. |
@@ -1751,8 +1755,8 @@ streaming-habits CSV is not a substitute for app events.
 
 **Accepted today:** eventual/manual consistency between Parquet and PostgreSQL;
 static catalog rather than live streaming updates; no durable personalization;
-external model dependency; and no semantic/vector retrieval despite a configured
-embedding model. These are explicit project-stage tradeoffs, not production
+external model dependency; optional pgvector retrieval is present only when its
+build is selected; and no HA claim. These are explicit project-stage tradeoffs, not production
 guarantees. Revise this blueprint as architectural direction changes.
 
 ## Implementation references

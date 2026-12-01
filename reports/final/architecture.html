@@ -398,7 +398,7 @@
 </head>
 <body>
   <header class="hero">
-    <p class="eyebrow">Architecture Draft · evidence snapshot 2026-10-16</p>
+    <p class="eyebrow">Architecture Draft · evidence snapshot 2026-12-01</p>
     <h1>Music Recommender</h1>
     <p>A code-grounded description of the current data architecture, its proof of concept, and clearly labeled next steps. Parquet is canonical, DuckDB is the primary AI catalog query path, and PostgreSQL is the relational backup/fallback.</p>
     <div class="meta">
@@ -410,19 +410,19 @@
   </header>
 
   <section class="print-summary" aria-label="One-page executive summary">
-    <p class="eyebrow">Data Architecture Blueprint · Evidence snapshot 2026-10-16</p>
+    <p class="eyebrow">Data Architecture Blueprint · Evidence snapshot 2026-12-01</p>
     <h1>Music Recommender</h1>
     <h2>Executive summary</h2>
     <p>This blueprint describes a music-discovery assistant that turns a listener's natural-language request and optional public playlist into explainable, catalog-grounded recommendations. Primary users are listeners; the product owner is the proposed sponsor. Production streaming integration, playback, advertising, and fully automated preference capture are out of scope.</p>
     <div class="summary-flow">Browser → FastAPI → DuckDB → canonical Parquet catalog<br>FastAPI → Cloudflare Worker for model planning and generation<br>PostgreSQL → reloadable catalog backup and bounded read-only fallback<br><span>Proposed:</span> Ollama/Nomic → PostgreSQL pgvector candidate IDs → DuckDB hydration/filtering</div>
-    <p><strong>Current design:</strong> the eight-table Zstandard Parquet snapshot is canonical; DuckDB queries those files directly and is the primary AI catalog path. The API validates requests and bounds tool results before selected context is sent to the configured Cloudflare Worker. PostgreSQL is a separately loaded backup/fallback, not the primary catalog. Playlist/profile context is browser-session data. Ollama is configured for embeddings, but no vector index or retrieval is implemented.</p>
+    <p><strong>Current design:</strong> the eight-table Zstandard Parquet snapshot is canonical; DuckDB queries those files directly and is the primary AI catalog path. The API validates requests and bounds tool results before selected context is sent to the configured Cloudflare Worker. PostgreSQL is a separately loaded backup/fallback, not the primary catalog. Playlist/profile context is browser-session data. Ollama and an optional <code>pgvector</code> catalog retrieval build are implemented, but the base demo does not build embeddings unless setup selects it.</p>
     <div class="summary-grid">
       <div class="summary-item"><strong>Bounded access · implemented</strong>Catalog tools return at most 100 rows; track-verification requests accept at most 50 candidates.</div>
       <div class="summary-item"><strong>Safe fallback · implemented</strong>PostgreSQL fallback is read-only, allowlisted, limited to 100 rows, and has an 8-second statement timeout.</div>
       <div class="summary-item"><strong>Grounded discovery · partial</strong>Relevant flows verify candidates against the local catalog and exclude playlist/recent tracks; match quality is not measured and fuzzy mismatches remain possible.</div>
       <div class="summary-item"><strong>Freshness · not met</strong>Catalog transformation/loading is manual; no scheduler or freshness watermark ensures updates within 24 hours.</div>
     </div>
-    <p class="summary-status"><strong>Target architecture, not current capability:</strong> consent-led playlist review, authenticated persistent profiles and saved queues, confirmed preferences, owner-scoped conversation memory, Kafka/Avro events, and model telemetry are specified as future work. No durable profile, queue, chat history, or memory store is implemented. Current snapshot: 89,741 tracks, 87,152 albums, 39,528 artists, and 90,603 genre labels across eight Parquet files (~13.8 MB compressed).</p>
+    <p class="summary-status"><strong>Target architecture, not current capability:</strong> consent-led playlist review, authenticated persistent profiles and saved queues, confirmed preferences, owner-scoped conversation memory, Kafka/Avro events, and model telemetry are specified as future work. No durable profile, queue, chat history, or memory store is implemented. Current snapshot: 89,741 tracks, 87,152 albums, 39,528 artists, and 90,603 genre labels across eight Parquet files (~13.16 MB compressed).</p>
     <p class="summary-meta">The detailed sections distinguish implemented behavior from proposals and identify unmeasured performance claims.</p>
   </section>
 
@@ -445,7 +445,7 @@
       <section id="s1">
         <h2>1. Executive summary</h2>
         <p class="lead">The system supports music discovery from a listener's natural-language request and optional public YouTube playlist. It uses a catalog-grounded recommendation flow: the API chooses a bounded catalog operation, retrieves candidates, and supplies approved context to a language model.</p>
-        <p>The proposed product goal is to turn a listener-reviewed playlist and stated intent into a useful, explainable queue. Listeners should be able to correct the taste summary, set hard exclusions, refine recommendations in conversation, and explicitly confirm any chat-inferred preference before it is saved. Primary users are listeners; the product owner is the proposed sponsor. Production streaming integration, audio playback, payments, advertising, and fully automated preference capture are outside the proposed demo scope. These are target business requirements, not current demo guarantees.</p>
+        <p>The proposed product goal is to turn a listener-reviewed playlist and stated intent into a useful, explainable queue. Listeners should be able to correct the taste summary, set hard exclusions, refine recommendations in conversation, and explicitly confirm any chat-inferred preference before it is saved. Primary users are listeners; the product owner is the proposed sponsor. The current demo includes an in-browser YouTube queue/playback experience, while production streaming-service integration, persisted playback/impression history, payments, advertising, and fully automated preference capture remain outside scope.</p>
         <p class="note">The guide draft describes a PostgreSQL catalog prototype, but the current code-grounded inventory is more specific: Parquet is the canonical catalog, DuckDB is the primary AI query engine, and PostgreSQL is the reloadable backup/fallback. The guide informs business scope; repository code/configuration determine implementation status.</p>
         <div class="diagram">
           <p class="diagram-label">Current architecture · requests flow through the API; the model never connects directly to data stores</p>
@@ -478,7 +478,7 @@
             <p class="arch-flow-note">PostgreSQL is a reloadable backup/fallback, not the canonical catalog source. User-profile and conversation schemas are future design and must be isolated from the destructive catalog loader.</p>
           </div>
         </div>
-        <p><strong>Snapshot size:</strong> 89,741 tracks, 87,152 albums, 39,528 artists, 90,603 genre labels; eight Parquet files total about 13.8 MB compressed. Playlist, selected demo profile, and conversation context remain session/request data today; there are no durable chat logs or long-term memories. The 4,000-row streaming-habits CSV is loaded as a static demo-profile fixture, not authenticated users or event history. Ollama and <code>nomic-embed-text:v1.5</code> are configured, but no vector index or embedding retrieval is implemented.</p>
+        <p><strong>Snapshot size:</strong> 89,741 tracks, 87,152 albums, 39,528 artists, 90,603 genre labels; eight Parquet files total about 13.16 MB compressed. Playlist, selected demo profile, and conversation context remain session/request data today; there are no durable chat logs or long-term memories. The 4,000-row streaming-habits CSV is loaded as a static demo-profile fixture, not authenticated users or event history. Ollama and <code>nomic-embed-text:v1.5</code> are configured, and setup may build an optional catalog pgvector index; topic-memory retrieval is not implemented.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>Criterion</th><th>Target</th><th>Status</th></tr></thead>
           <tbody>
@@ -639,7 +639,7 @@
             <tr><td>Listener deletion (target)</td><td>Delete</td><td>24-hour demo target includes dependent memories, embeddings, caches, projections, and backup expiry</td></tr>
           </tbody>
         </table></div>
-        <p><strong>Context:</strong> sources are Kaggle CSVs; <code>transform_erd.py</code> creates Parquet; DuckDB is primary; PostgreSQL 15 is the reloadable fallback; FastAPI routes requests; Cloudflare Worker provides model calls; Ollama is configured for local embeddings only. Kafka, ZooKeeper, Spark, HDFS, and Jupyter are optional Compose infrastructure, not connected to the main catalog path.</p>
+        <p><strong>Context:</strong> sources are Kaggle CSVs; <code>transform_erd.py</code> creates Parquet; DuckDB is primary; PostgreSQL 15 is the reloadable fallback; FastAPI routes requests; Cloudflare Worker provides model calls; Ollama provides optional catalog embeddings. Kafka, ZooKeeper, Spark, HDFS, and Jupyter are optional Compose infrastructure, not connected to the main catalog path.</p>
       </section>
 
       <section id="s4">
@@ -859,7 +859,7 @@
           <p class="erd-embed-link"><a href="./erd/conversation-memory.html">Open the proposed conversation-memory ERD</a></p>
         </div>
         <h3>Observed inventory</h3>
-        <p>Measured from local files on 2026-10-16. Parquet sizes are compressed; growth is unknown because there is no retained refresh history.</p>
+        <p>Measured from local files on 2026-12-01. Parquet sizes are compressed; growth is unknown because there is no retained refresh history.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>Entity / domain</th><th>Source</th><th>Rows</th><th>Parquet bytes</th><th>Approx bytes/row</th><th>Growth</th></tr></thead>
           <tbody>
@@ -874,7 +874,7 @@
             <tr><td>Demo listener profile fixture</td><td>music_streaming_habits_2026.csv</td><td>4,000</td><td>340,693 CSV</td><td>85.2</td><td>Read-only DuckDB seed; not telemetry</td></tr>
           </tbody>
         </table></div>
-        <p class="note">Eight catalog Parquet files total ~13.8 MB (13.2 MiB). The separate <code>music_streaming_habits_2026.csv</code> has 4,000 rows and seeds the read-only demo profile lookup; it is not application interaction telemetry or authenticated account data.</p>
+        <p class="note">Eight catalog Parquet files total ~13.16 MB (12.55 MiB). The separate <code>music_streaming_habits_2026.csv</code> has 4,000 rows and seeds the read-only demo profile lookup; it is not application interaction telemetry or authenticated account data.</p>
         <h3>Access patterns</h3>
         <div class="table-wrap"><table>
           <thead><tr><th>ID</th><th>Read/write pattern</th><th>Frequency / target</th><th>Consumer</th></tr></thead>
@@ -913,7 +913,7 @@
             <tr><td>Conversation history and topic memory (proposed)</td><td>PostgreSQL <code>conversation_data</code> + pgvector on topic summaries only</td><td>Short-lived message rows; consolidate useful older topics; separate hard expiries for transcript and summary.</td></tr>
             <tr><td>Model telemetry (proposed)</td><td>OpenTelemetry + separate Avro Kafka topic</td><td>Operational latency/outcome metrics and sanitized invocation analytics; no prompts, completions, or account IDs.</td></tr>
             <tr><td>Optional MusicBrainz verifier</td><td>Parquet title index</td><td>AP2; separate operator-supplied source.</td></tr>
-            <tr><td>Catalog vector retrieval</td><td>None implemented</td><td>Ollama embedding model configured only; no catalog chunk/index. Proposed pgvector memory search is a separate user-context function, not catalog retrieval.</td></tr>
+            <tr><td>Catalog vector retrieval</td><td>Optional implementation</td><td><code>embed_catalog.py</code> can build 768-dimensional track vectors and an HNSW cosine index in PostgreSQL; setup chooses subset/full retrieval, and the API hydrates IDs through DuckDB. Proposed pgvector topic-memory search is separate and not implemented.</td></tr>
             <tr><td>Analytics</td><td>Parquet/SQL now; star schema proposed</td><td>AP4/AP8; no persisted warehouse facts today.</td></tr>
           </tbody>
         </table></div>
@@ -1102,7 +1102,7 @@ conversation_data.memory_source(
             <span class="arrow"> · · · optional · · · </span><div class="node"><b>MusicBrainz DB</b><small>Operator supplied → optional recording Parquet</small></div>
           </div>
         </div>
-        <p>Catalog pipeline is batch ETL and manual/on-demand. No Kafka consumer, CDC, schedule, or vector embedding builder is wired to it. Kafka/Avro and durable user-profile storage are proposals. The local demo does load the separate streaming-habits CSV into a read-only DuckDB view; the file remains outside catalog ETL and is not treated as playback-event history.</p>
+        <p>Catalog pipeline is batch ETL and manual/on-demand. No Kafka consumer, CDC, or schedule is wired to it. Optional <code>embed_catalog.py</code> builds catalog pgvector embeddings separately. Kafka/Avro and durable user-profile storage are proposals. The local demo loads the separate streaming-habits CSV into a read-only DuckDB view; the file remains outside catalog ETL and is not treated as playback-event history.</p>
         <div class="diagram">
           <p class="diagram-label">Implemented demo profile path · static seed, no Kafka required</p>
           <div class="flow">
@@ -1294,12 +1294,12 @@ conversation_data.memory_source(
           <li><strong>Recommendations:</strong> Worker plans DuckDB tool; API fetches candidates; prompt and selected rows go to Worker for generation.</li>
           <li><strong>Album discovery / genre comparison:</strong> bounded DuckDB tool; PostgreSQL fallback as needed.</li>
           <li><strong>Title verification:</strong> DuckDB catalog and optional MusicBrainz Parquet index; exact/fuzzy match.</li>
-          <li><strong>Catalog semantic retrieval (proposed):</strong> Ollama/Nomic embeds the goal and precomputed track text locally; PostgreSQL pgvector returns bounded candidate IDs/similarity; DuckDB hydrates facts and applies exact filters/exclusions before AI ranking.</li>
+          <li><strong>Catalog semantic retrieval (optional, implemented):</strong> setup may embed track text locally with Ollama/Nomic; PostgreSQL pgvector returns bounded candidate IDs/similarity; DuckDB hydrates facts and applies exact filters/exclusions before AI ranking.</li>
           <li><strong>Demo-profile personalization (proposed):</strong> resolve a trusted demo identity, fetch only that profile, map artist/genre preferences, join to catalog; no Kafka/Avro needed for the static seed.</li>
           <li><strong>Conversation continuity (proposed):</strong> PostgreSQL stores a short-lived, owner-scoped recent-message window; aged/cold logs are distilled into expiring pgvector topic memories, then the source transcript is purged after successful consolidation. Retrieval combines semantic similarity with recency/confidence/importance and a hard maximum age.</li>
           <li><strong>Model reliability/cost/latency analytics (proposed):</strong> OpenTelemetry operational metrics/traces plus sanitized Avro <code>model-telemetry</code> → HDFS → compacted Parquet → DuckDB; provider token usage is nullable when unavailable.</li>
-          <li><strong>Catalog semantic retrieval:</strong> proposed. Nomic generates local 768-dimensional goal and track embeddings; PostgreSQL pgvector returns bounded candidate IDs/similarity; DuckDB hydrates and filters current catalog facts before AI ranking.</li>
-          <li><strong>Listener behavior analytics:</strong> not implemented; distinct from the proposed pgvector catalog retrieval and pgvector topic-memory retrieval, with separate data/evaluation/governance contracts.</li>
+          <li><strong>Catalog semantic retrieval:</strong> optional and implemented for selected builds. Nomic generates local 768-dimensional goal and track embeddings; PostgreSQL pgvector returns bounded candidate IDs/similarity; DuckDB hydrates and filters current catalog facts before AI ranking.</li>
+          <li><strong>Listener behavior analytics:</strong> not implemented; distinct from optional pgvector catalog retrieval and proposed pgvector topic-memory retrieval, with separate data/evaluation/governance contracts.</li>
         </ul>
         <p>Detailed SQL and exact sample rows are in the <a href="./architecture.md#demonstration-analytics-against-current-parquet-proof-of-concept">Markdown blueprint</a>.</p>
       </section>
@@ -1332,14 +1332,13 @@ conversation_data.memory_source(
             <tr><td>Provider/privacy and local security gaps</td><td>Prompt/context exposure or unauthorized use</td><td>Minimize data, secure deployment, access/audit controls, provider and retention review.</td></tr>
           </tbody>
         </table></div>
-        <p><strong>Accepted today:</strong> manual/eventual consistency, static catalog, no durable personalization, external model dependency, no vector retrieval despite configured embedding model, and no HA claim.</p>
+        <p><strong>Accepted today:</strong> manual/eventual consistency, static catalog, no durable personalization, external model dependency, optional catalog pgvector retrieval selected during setup, no topic-memory vector store, and no HA claim.</p>
       </section>
 
       <section id="resources">
         <h2>Implementation and evidence links</h2>
         <ul>
-          <li><a href="./architecture.md">Detailed Markdown blueprint</a></li>
-          <li><a href="./final_project_instructions.txt">Final project instructions</a> · <a href="../ERD.pdf">Initial ERD</a></li>
+          <li><a href="./architecture.md">Detailed Markdown blueprint</a> · <a href="../ERD.pdf">Initial ERD</a></li>
           <li><a href="../../backend/duckdb_service.py">DuckDB service</a> · <a href="../../backend/main.py">AI API</a></li>
           <li><a href="../../transform_erd.py">CSV-to-Parquet transformation</a> · <a href="../../load_postgres.py">PostgreSQL backup loader</a></li>
           <li><a href="../../docker-compose.yml">Compose topology</a> · <a href="../../sql/benchmark.sql">Benchmark SQL</a></li>

@@ -907,6 +907,7 @@ def healthcheck() -> dict[str, str]:
     return {
         "status": "ok",
         "model": f"Cloudflare Worker ({MODEL}/{CHAT_MODEL}/{SQL_MODEL})",
+        "chat_model": CHAT_MODEL,
         "embedding_model": EMBEDDING_MODEL,
         "embedding_status": embedding_status,
     }
@@ -1529,4 +1530,4 @@ def assistant_json(request: AssistantRequest) -> dict[str, Any]:
             status_code=502,
             detail="Cloudflare AI Worker did not return a completion.",
         )
-    return {"result": final_result, "catalog": rows, "catalog_source": catalog_source}
+    return {"result": final_result, "catalog": rows, "catalog_source": catalog_source, "model": model}

@@ -1,0 +1,573 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music Recommender — Data Access Patterns</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/theme/black.css">
+  <style>
+    :root {
+      --base: #101211;
+      --panel: #191c1a;
+      --panel-2: #202720;
+      --line: #303630;
+      --text: #f3f4ed;
+      --muted: #aab4a5;
+      --lime: #c8ed86;
+      --sage: #b7cf9f;
+      --cyan: #a8d9dc;
+    }
+
+    body, .reveal { background: var(--base); }
+    .reveal { color: var(--text); font-family: "Inter", sans-serif; }
+    .reveal h1, .reveal h2, .reveal h3, .reveal p, .reveal li { text-transform: none; }
+    .reveal h1 { font-size: 2.8em; letter-spacing: -0.055em; line-height: 1.02; }
+    .reveal h2 { font-size: 1.4em; letter-spacing: -0.035em; line-height: 1.12; margin-bottom: 0.55em; }
+    .reveal p { color: #dce2d7; font-size: 0.65em; line-height: 1.45; }
+    .reveal code { font-family: "JetBrains Mono", monospace; color: var(--lime); font-size: 0.9em; }
+    .reveal .slides { text-align: left; }
+    .reveal .progress { color: var(--lime); height: 3px; }
+    .reveal .controls { color: var(--lime); }
+    .reveal .slide-number {
+      right: 18px; bottom: 14px; color: var(--muted); background: transparent;
+      font-family: "JetBrains Mono", monospace; font-size: 11px;
+    }
+
+    .eyebrow {
+      display: block; margin-bottom: 0.8em; color: var(--sage);
+      font-size: 0.42em; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase;
+    }
+    .vertical-hint {
+      display: inline-block; margin-left: 14px; color: var(--sage);
+      font-size: 0.4em; font-weight: 500; letter-spacing: 0; white-space: nowrap; vertical-align: middle;
+    }
+    .reveal .lead { max-width: 900px; color: var(--muted); font-size: 0.8em; }
+    .accent { color: var(--lime); }
+    .reveal .caption { color: var(--muted); font-size: 0.6em; margin-top: 16px; }
+
+    .diagram-card {
+      margin-top: 12px; padding: 20px; border: 1px solid var(--line);
+      border-radius: 16px; background: var(--panel);
+    }
+    .diagram-card svg { display: block; width: 100%; height: auto; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+    .card {
+      padding: 26px 30px; border: 1px solid var(--line);
+      border-radius: 14px; background: var(--panel);
+    }
+    .card.highlight { border-color: #56704a; background: var(--panel-2); }
+    .card h3 { margin: 0 0 10px; color: var(--sage); font-size: 0.5em; letter-spacing: 0.1em; }
+    .reveal .card p { margin: 0; font-size: 0.7em; }
+    .detail-list { margin: 0; padding-left: 1.1em; font-size: 0.7em; color: var(--text); }
+    .detail-list li { margin: 0 0 8px; }
+
+    .metric-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin-top: 28px; }
+    .metric { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+    .metric .ico { display: block; width: 44px; height: 44px; margin-bottom: 10px; color: var(--lime); }
+    .reveal a.repo-link { display: inline-flex; align-items: center; gap: 14px; margin-top: 48px; padding: 14px 22px; border: 1px solid #56704a; border-radius: 12px; background: var(--panel-2); color: var(--lime); font: 0.55em "JetBrains Mono", monospace; text-decoration: none; }
+    .repo-link .ico { width: 30px; height: 30px; }
+    .metric strong { display: block; color: var(--lime); font-size: 0.9em; }
+    .metric span { color: var(--muted); font-size: 0.5em; }
+
+    .title-rule { width: 72px; height: 3px; margin: 18px 0; border-radius: 99px; background: var(--lime); }
+
+    .flow-wrap { position: relative; }
+    .flow-hit { fill: transparent; stroke: transparent; stroke-width: 2.5; cursor: pointer; transition: stroke .25s, fill .25s; }
+    .flow-hit.active { stroke: var(--lime); fill: rgba(200, 237, 134, .12); }
+    .flow-pop {
+      position: absolute; width: 330px; padding: 12px 16px; border: 1px solid #56704a; border-radius: 12px;
+      background: rgba(25, 28, 26, .98); box-shadow: 0 10px 30px rgba(0, 0, 0, .55); pointer-events: none;
+      opacity: 0; transform: translateY(8px) scale(.96);
+      transition: opacity .3s ease, transform .3s ease, left .35s ease, top .35s ease;
+      z-index: 5;
+    }
+    .flow-pop.show { opacity: 1; transform: none; }
+    .flow-pop .pop-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; color: var(--lime); font-size: 16px; font-weight: 700; }
+    .flow-pop .pop-head span { color: var(--muted); font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 400; }
+    .flow-pop pre { margin: 0; width: auto; box-shadow: none; white-space: pre-wrap; color: #e4eadf; font: 15px/1.45 "JetBrains Mono", monospace; }
+    .flow-pop pre i { color: var(--lime); font-style: normal; }
+    .flow-pop .pop-plain { margin-top: 12px; padding: 10px 14px; border-radius: 14px 14px 14px 4px; background: #28321f; border: 1px solid #56704a; color: #e4eadf; font: italic 17px/1.35 Inter, sans-serif; }
+    .flow-pop.wide { position: relative; width: auto; margin-top: 20px; min-height: 96px; box-sizing: border-box; }
+    #chat-flow .flow-pop.wide { margin-top: 8px; min-height: 0; padding: 8px 16px; }
+    .flow-pop.wide .pop-body { display: flex; gap: 16px; align-items: center; }
+    .flow-pop.wide .pop-body pre { flex: 1 1 auto; }
+    .flow-pop.wide .pop-plain { margin: 0; flex: 0 0 380px; }
+    .step-grid { margin-top: 6px; }
+    .step-row { display: grid; grid-template-columns: 190px minmax(0, 1fr) 40px minmax(0, 1.1fr); align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+    .step-row:last-child { border-bottom: 0; }
+    .reveal .step-row h3 { margin: 0; color: var(--sage); font-size: 0.6em; letter-spacing: 0.06em; text-transform: uppercase; }
+    .step-row > span { color: var(--sage); font-size: 30px; text-align: center; }
+    .step-row .code { padding: 8px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: #e4eadf; font: 22px/1.35 "JetBrains Mono", monospace; text-align: left; }
+    .step-row .code b { color: var(--cyan); font-weight: 600; }
+    .step-row .code i { color: var(--lime); font-style: normal; }
+    .step-row .code u { color: var(--muted); text-decoration: none; }
+    .flow-pop .pop-plain::before { content: "✓ "; color: var(--lime); font-style: normal; font-weight: 700; }
+    #restore-flow .diagram-card { margin-top: 8px; padding: 20px 28px; }
+    #restore-flow + .caption { margin-top: 30px; }
+    .reveal .flow-hint { color: var(--muted); font-size: 0.5em; margin: 8px 0 0; }
+
+    .agent-steps { display: flex; justify-content: space-between; align-items: center; margin: 44px 0 48px; font-size: 38px; font-weight: 700; color: var(--lime); }
+    .agent-steps i { font-style: normal; color: var(--sage); font-size: 30px; }
+    .agent-loop { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin: 16px 0; }
+    .agent-loop .card { position: relative; }
+    .agent-loop .card + .card::before { content: "→"; position: absolute; left: -16px; top: 40%; color: var(--lime); font-size: 18px; }
+    .reveal .agent-loop .card p { font-size: 0.72em; }
+  </style>
+</head>
+<body>
+  <div class="reveal">
+    <div class="slides">
+
+      <section>
+        <span class="eyebrow">Goal Mode · data architecture</span>
+        <h1>Data access patterns</h1>
+        <div class="title-rule"></div>
+        <div class="diagram-card" style="margin-top:26px">
+          <svg viewBox="0 0 1100 150" role="img" aria-label="Overview: two access patterns and one shared rule">
+            <defs><marker id="ov-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
+            <g font-family="Inter, sans-serif">
+              <rect x="0" y="10" width="330" height="130" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
+              <text x="22" y="56" fill="#c8ed86" font-size="26" font-weight="700">01 · Returning listener</text>
+              <text x="22" y="98" fill="#aab4a5" font-size="21">Profile restore</text>
+              <rect x="385" y="10" width="330" height="130" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
+              <text x="407" y="56" fill="#c8ed86" font-size="26" font-weight="700">02 · Chat refinement</text>
+              <text x="407" y="98" fill="#aab4a5" font-size="21">Model plans, API fetches</text>
+              <rect x="770" y="10" width="330" height="130" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="792" y="56" fill="#b7cf9f" font-size="20" font-weight="700" letter-spacing="2">SHARED RULE</text>
+              <text x="792" y="98" fill="#dce2d7" font-size="21">No DB keys for the model</text>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <section>
+      <section>
+        <span class="eyebrow">Pattern 1 · returning listener</span>
+        <h2>Restore from the database</h2>
+        <div class="flow-wrap" id="restore-flow">
+        <div class="diagram-card">
+          <svg viewBox="0 0 1100 340" role="img" aria-label="Target restore in two lanes: the listener sees the browser sign in and the restored UI on the frontend lane; identity, FastAPI owner check, and the PostgreSQL profile read happen on the backend lane">
+            <defs><marker id="p1-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
+            <g font-family="Inter, sans-serif" text-anchor="middle">
+              <rect x="0" y="0" width="1100" height="140" rx="14" fill="#151816" stroke="#303630"/>
+              <rect x="0" y="160" width="1100" height="180" rx="14" fill="#151816" stroke="#303630"/>
+              <text x="550" y="26" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2" text-anchor="middle">FRONTEND</text>
+              <text x="550" y="186" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2" text-anchor="middle">BACKEND</text>
+              <rect x="24" y="36" width="170" height="92" rx="12" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
+              <text x="109" y="92" fill="#c8ed86" font-size="27" font-weight="700">Browser</text>
+              <rect x="912" y="36" width="170" height="92" rx="12" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
+              <text x="997" y="92" fill="#c8ed86" font-size="27" font-weight="700">Restored</text>
+              <rect x="246" y="214" width="170" height="92" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="331" y="270" fill="#c8ed86" font-size="27" font-weight="700">Identity</text>
+              <rect x="468" y="214" width="170" height="92" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="553" y="270" fill="#c8ed86" font-size="27" font-weight="700">FastAPI</text>
+              <rect x="690" y="214" width="170" height="92" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="775" y="270" fill="#c8ed86" font-size="24" font-weight="700">PostgreSQL</text>
+              <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#p1-a)" fill="none">
+                <path d="M109 132V260H240"/><path d="M420 260H462"/><path d="M642 260H684"/><path d="M864 260H997V134"/>
+              </g>
+              <g class="flow-hits">
+                <rect class="flow-hit" x="24" y="36" width="170" height="92" rx="12"/>
+                <rect class="flow-hit" x="246" y="214" width="170" height="92" rx="12"/>
+                <rect class="flow-hit" x="468" y="214" width="170" height="92" rx="12"/>
+                <rect class="flow-hit" x="690" y="214" width="170" height="92" rx="12"/>
+                <rect class="flow-hit" x="912" y="36" width="170" height="92" rx="12"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="flow-pop wide"></div>
+        </div>
+      </section>
+
+      <section>
+        <span class="eyebrow">Pattern 1 · access per step</span>
+        <h2>What each step actually reads</h2>
+        <div class="step-grid">
+          <div class="step-row"><h3>1 Browser</h3><div class="code"><b>GET</b> /profile + <i>token</i></div><span>→</span><div class="code">FastAPI</div></div>
+          <div class="step-row"><h3>2 Identity</h3><div class="code">verify token</div><span>→</span><div class="code">auth_subject = <i>"idp|a91f…"</i></div></div>
+          <div class="step-row"><h3>3 FastAPI</h3><div class="code">auth_subject</div><span>→</span><div class="code"><b>SELECT</b> user_id <b>WHERE</b> sub = $1</div></div>
+          <div class="step-row"><h3>4 Postgres</h3><div class="code"><b>WHERE</b> user_id = $1</div><span>→</span><div class="code">profile · prefs · queues</div></div>
+          <div class="step-row"><h3>5 Restored</h3><div class="code">{ summary, prefs, queues }</div><span>→</span><div class="code">Browser</div></div>
+        </div>
+      </section>
+      </section>
+
+      <section>
+        <span class="eyebrow">Pattern 1 · alternatives</span>
+        <h2>Where listener state can live</h2>
+        <div class="diagram-card">
+          <svg viewBox="0 0 1100 330" role="img" aria-label="Three storage options for listener state compared">
+            <g font-family="Inter, sans-serif">
+              <rect x="0" y="10" width="350" height="310" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="24" y="58" fill="#c8ed86" font-size="27" font-weight="700">Session storage</text>
+              <g fill="#dce2d7" font-size="21">
+                <text x="24" y="136">✓ No server state</text>
+                <text x="24" y="174">✓ Per-tab scope</text>
+                <text x="24" y="212">✗ No cross-device</text>
+                <text x="24" y="250">✗ JS can read it</text>
+              </g>
+              <text x="24" y="296" fill="#aab4a5" font-size="19" font-weight="600">Demo only</text>
+
+              <rect x="375" y="10" width="350" height="310" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="399" y="58" fill="#c8ed86" font-size="27" font-weight="700">Cookie / JWT</text>
+              <g fill="#dce2d7" font-size="21">
+                <text x="399" y="136">✓ Verified per call</text>
+                <text x="399" y="174">✓ Enables ownership</text>
+                <text x="399" y="212">✗ Expiry, revocation</text>
+                <text x="399" y="250">✗ Security surface</text>
+              </g>
+              <text x="399" y="296" fill="#aab4a5" font-size="19" font-weight="600">Required for PostgreSQL</text>
+
+              <rect x="750" y="10" width="350" height="310" rx="14" fill="#202720" stroke="#c8ed86" stroke-width="2"/>
+              <text x="774" y="58" fill="#c8ed86" font-size="27" font-weight="700">PostgreSQL</text>
+              <g fill="#dce2d7" font-size="21">
+                <text x="774" y="136">✓ Durable, per owner</text>
+                <text x="774" y="174">✓ Saved queues</text>
+                <text x="774" y="212">✗ Needs consent</text>
+                <text x="774" y="250">✗ Needs auth</text>
+              </g>
+              <text x="774" y="296" fill="#c8ed86" font-size="19" font-weight="600">Target architecture</text>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <section>
+      <section>
+        <span class="eyebrow">Pattern 2 · chat refinement</span>
+        <h2>A message becomes a bounded tool plan</h2>
+        <div class="diagram-card">
+          <div class="flow-wrap" id="chat-flow">
+          <svg viewBox="0 0 1100 330" role="img" aria-label="Chat refinement: listener sends a message, FastAPI prompts the model for a JSON plan, validates and runs it against DuckDB, then the model writes a grounded reply that the browser renders">
+            <defs><marker id="p2-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
+            <g>
+              <rect x="0" y="0" width="1100" height="80" fill="#171b18"/><rect x="0" y="80" width="1100" height="80" fill="#1a1e1b"/><rect x="0" y="160" width="1100" height="80" fill="#171b18"/><rect x="0" y="240" width="1100" height="90" fill="#1a1e1b"/>
+              <path d="M0 80H1100M0 160H1100M0 240H1100" stroke="#303630"/>
+              <g font-family="Inter, sans-serif" font-size="15" font-weight="700" fill="#b7cf9f">
+                <text x="10" y="36"><tspan x="10">Listener</tspan></text>
+                <text x="10" y="124">FastAPI</text>
+                <text x="10" y="196"><tspan x="10">Model</tspan></text>
+                <text x="10" y="276"><tspan x="10">DuckDB</tspan></text>
+              </g>
+              <g fill="none" stroke="#b7cf9f" stroke-width="1.8" marker-end="url(#p2-a)">
+                <path d="M104 40H124"/>
+                <path d="M219 40H224V120H228"/>
+                <path d="M323 120H332"/>
+                <path d="M427 120H432V200H436"/>
+                <path d="M531 200H536V120H540"/>
+                <path d="M635 120H640V280H644"/>
+                <path d="M739 280H744V120H748"/>
+                <path d="M843 120H848V200H852"/>
+                <path d="M947 200H952V40H956"/>
+              </g>
+              <circle cx="92" cy="40" r="9" fill="#202720" stroke="#c8ed86" stroke-width="2"/>
+              <g fill="#202720" stroke="#56704a" stroke-width="1.5">
+                <rect x="124" y="14" width="95" height="52" rx="7"/><rect x="228" y="94" width="95" height="52" rx="7"/>
+                <rect x="332" y="94" width="95" height="52" rx="7"/><rect x="436" y="174" width="95" height="52" rx="7"/>
+                <rect x="540" y="94" width="95" height="52" rx="7"/><rect x="644" y="254" width="95" height="52" rx="7"/>
+                <rect x="748" y="94" width="95" height="52" rx="7"/><rect x="852" y="174" width="95" height="52" rx="7"/>
+                <rect x="956" y="14" width="95" height="52" rx="7"/>
+              </g>
+              <g text-anchor="middle" font-size="14" font-weight="600" fill="#e4eadf" font-family="Inter, sans-serif">
+                <text x="171" y="36"><tspan x="171">Send</tspan><tspan x="171" dy="17">message</tspan></text>
+                <text x="275" y="116"><tspan x="275">Validate</tspan><tspan x="275" dy="17">request</tspan></text>
+                <text x="379" y="116"><tspan x="379">Add queue</tspan><tspan x="379" dy="17">+ taste</tspan></text>
+                <text x="483" y="196"><tspan x="483">Emit JSON</tspan><tspan x="483" dy="17">plan</tspan></text>
+                <text x="587" y="116"><tspan x="587">Check +</tspan><tspan x="587" dy="17">dispatch</tspan></text>
+                <text x="691" y="276"><tspan x="691">Query</tspan><tspan x="691" dy="17">catalog</tspan></text>
+                <text x="795" y="116"><tspan x="795">Prompt +</tspan><tspan x="795" dy="17">rows</tspan></text>
+                <text x="899" y="196"><tspan x="899">Grounded</tspan><tspan x="899" dy="17">reply</tspan></text>
+                <text x="1003" y="36"><tspan x="1003">Render</tspan><tspan x="1003" dy="17">chat</tspan></text>
+              </g>
+              <g>
+                <rect class="flow-hit" data-step="0" x="124" y="14" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="1" x="228" y="94" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="2" x="332" y="94" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="3" x="436" y="174" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="4" x="540" y="94" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="5" x="644" y="254" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="6" x="748" y="94" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="7" x="852" y="174" width="95" height="52" rx="7"/>
+                <rect class="flow-hit" data-step="8" x="956" y="14" width="95" height="52" rx="7"/>
+              </g>
+            </g>
+          </svg>
+          <div class="flow-pop wide" id="flow-pop"></div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <span class="eyebrow">Pattern 2 · detail</span>
+        <h2>Why this counts as a simple agent</h2>
+        <div class="agent-steps"><span>1 · Listen</span><i>→</i><span>2 · Decide</span><i>→</i><span>3 · Act</span><i>→</i><span>4 · Answer</span></div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>CHATBOT + TOOLS</h3>
+            <p>Fixed steps: search, then answer.</p>
+          </div>
+          <div class="card highlight">
+            <h3>THIS AGENT</h3>
+            <p>The model chooses the path.</p>
+          </div>
+        </div>
+      </section>
+      </section>
+
+      <section>
+      <section>
+        <span class="eyebrow">Pattern 2 · planner decision</span>
+        <h2>One request, three possible reads</h2>
+        <div class="diagram-card">
+          <svg viewBox="0 0 1100 340" role="img" aria-label="Decision tree: the model plan leads to no lookup, a DuckDB tool, or a PostgreSQL manual query, and bounded rows return to the model prompt">
+            <defs><marker id="p2d-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
+            <g font-family="Inter, sans-serif" text-anchor="middle">
+              <rect x="340" y="0" width="420" height="68" rx="12" fill="#202720" stroke="#c8ed86" stroke-width="2"/>
+              <text x="550" y="44" fill="#c8ed86" font-size="28" font-weight="700">Model picks a plan</text>
+              <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#p2d-a)" fill="none">
+                <path d="M440 68C300 90 180 94 180 112"/><path d="M550 68V112"/><path d="M660 68C800 90 920 94 920 112"/>
+              </g>
+              <rect x="10" y="112" width="340" height="130" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.8"/>
+              <text x="180" y="166" fill="#c8ed86" font-size="30" font-weight="700">No lookup</text>
+              <text x="180" y="208" fill="#dce2d7" font-size="21">Answer directly</text>
+              <rect x="380" y="112" width="340" height="130" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.8"/>
+              <text x="550" y="166" fill="#c8ed86" font-size="30" font-weight="700">DuckDB tool</text>
+              <text x="550" y="208" fill="#dce2d7" font-size="21">Normal catalog read</text>
+              <rect x="750" y="112" width="340" height="130" rx="14" fill="#1d2120" stroke="#56704a" stroke-width="1.8"/>
+              <text x="920" y="166" fill="#c8ed86" font-size="30" font-weight="700">PostgreSQL</text>
+              <text x="920" y="208" fill="#dce2d7" font-size="21">Manual query · backup</text>
+              <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#p2d-a)" fill="none">
+                <path d="M180 242V282"/><path d="M550 242V282"/><path d="M920 242V282"/>
+              </g>
+              <rect x="60" y="282" width="980" height="58" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.8"/>
+              <text x="550" y="320" fill="#c8ed86" font-size="26" font-weight="700">Bounded rows go to the model</text>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <section>
+        <span class="eyebrow">Pattern 2 · detail</span>
+        <h2>Tools and safety limits</h2>
+        <div class="grid-2">
+          <div class="card highlight">
+            <h3>LOOKUP TOOLS</h3>
+            <ul class="detail-list">
+              <li><code>search_tracks</code></li>
+              <li><code>search_artists</code></li>
+              <li><code>search_albums</code></li>
+              <li><code>compare_genres</code></li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>SAFETY LIMITS</h3>
+            <ul class="detail-list">
+              <li>Max 100 rows per read</li>
+              <li>Fallback: one SELECT, 8 s</li>
+              <li>DuckDB down → PostgreSQL</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+      </section>
+
+      <section>
+      <section>
+        <span class="eyebrow">Pattern 2 · preference lifecycle</span>
+        <h2>Suggestions need your confirmation</h2>
+        <div class="diagram-card">
+          <svg viewBox="0 0 1100 180" role="img" aria-label="Preference lifecycle: model suggests, listener reviews, confirmed state feeds Goal Mode, optional session save">
+            <defs><marker id="pl-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
+            <g font-family="Inter, sans-serif" text-anchor="middle">
+              <rect x="0" y="20" width="240" height="140" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="120" y="80" fill="#c8ed86" font-size="25" font-weight="700">Model suggests</text>
+              <text x="120" y="116" fill="#aab4a5" font-size="19">in the chat</text>
+
+              <rect x="287" y="20" width="240" height="140" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="407" y="80" fill="#c8ed86" font-size="25" font-weight="700">You review</text>
+              <text x="407" y="116" fill="#aab4a5" font-size="19">confirm or dismiss</text>
+
+              <rect x="573" y="20" width="240" height="140" rx="12" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
+              <text x="693" y="80" fill="#c8ed86" font-size="25" font-weight="700">Confirmed</text>
+              <text x="693" y="116" fill="#aab4a5" font-size="19">feeds Goal Mode</text>
+
+              <rect x="860" y="20" width="240" height="140" rx="12" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
+              <text x="980" y="80" fill="#c8ed86" font-size="25" font-weight="700">Saved</text>
+              <text x="980" y="116" fill="#aab4a5" font-size="19">PostgreSQL profile</text>
+
+              <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#pl-a)" fill="none">
+                <path d="M244 90H281"/><path d="M531 90H567"/><path d="M817 90H854"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <section>
+        <span class="eyebrow">Pattern 2 · detail</span>
+        <h2>Pending, confirmed, saved</h2>
+        <div class="grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+          <div class="card"><h3>1 · PENDING</h3><p>Waits in the UI. Not used yet.</p></div>
+          <div class="card highlight"><h3>2 · CONFIRMED</h3><p>You click Confirm.</p></div>
+          <div class="card"><h3>3 · SAVED</h3><p>Only when you save the listener profile.</p></div>
+        </div>
+      </section>
+      </section>
+
+      <section>
+        <span class="eyebrow">Alternatives · access shape</span>
+        <h2>Match the store to the read</h2>
+        <div class="diagram-card">
+          <svg viewBox="0 0 1100 220" role="img" aria-label="Each access need mapped to the current choice and an alternative">
+            <defs><marker id="as-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
+            <g font-family="Inter, sans-serif" font-size="21">
+              <text x="0" y="16" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2">NEED</text>
+              <text x="410" y="16" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2">CHOSEN</text>
+              <text x="780" y="16" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2">ALTERNATIVE</text>
+
+              <g id="as-rows">
+                <rect x="0" y="28" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630"/><text x="20" y="62" fill="#dce2d7">Profile restore</text>
+                <rect x="400" y="28" width="320" height="52" rx="10" fill="#202720" stroke="#56704a"/><text x="420" y="62" fill="#c8ed86" font-weight="700">PostgreSQL + auth</text>
+                <rect x="780" y="28" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630" stroke-dasharray="5 4"/><text x="800" y="62" fill="#aab4a5">Browser storage</text>
+
+                <rect x="0" y="90" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630"/><text x="20" y="124" fill="#dce2d7">Catalog reads</text>
+                <rect x="400" y="90" width="320" height="52" rx="10" fill="#202720" stroke="#56704a"/><text x="420" y="124" fill="#c8ed86" font-weight="700">DuckDB / Parquet</text>
+                <rect x="780" y="90" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630" stroke-dasharray="5 4"/><text x="800" y="124" fill="#aab4a5">PostgreSQL copy</text>
+
+                <rect x="0" y="152" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630"/><text x="20" y="186" fill="#dce2d7">Model → data</text>
+                <rect x="400" y="152" width="320" height="52" rx="10" fill="#202720" stroke="#56704a"/><text x="420" y="186" fill="#c8ed86" font-weight="700">Prompted JSON plan</text>
+                <rect x="780" y="152" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630" stroke-dasharray="5 4"/><text x="800" y="186" fill="#aab4a5">Native tool calling</text>
+              </g>
+              <g stroke="#b7cf9f" stroke-width="1.8" marker-end="url(#as-a)" fill="none">
+                <path d="M325 54H394"/><path d="M325 116H394"/><path d="M325 178H394"/>
+              </g>
+              <g stroke="#3a4439" stroke-width="1.6" stroke-dasharray="4 4" fill="none">
+                <path d="M725 54H774"/><path d="M725 116H774"/><path d="M725 178H774"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <section>
+        <span class="eyebrow">Implementation summary</span>
+        <h2>Everything goes through FastAPI</h2>
+        <div class="diagram-card">
+          <svg viewBox="-20 0 1100 330" role="img" aria-label="Browser and auth talk to FastAPI, which reaches DuckDB, PostgreSQL and the external model worker">
+            <defs><marker id="sum-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
+            <g font-family="Inter, sans-serif" text-anchor="middle" font-size="30" font-weight="700" fill="#c8ed86">
+              <rect x="0" y="40" width="260" height="90" rx="12" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
+              <text x="130" y="96">Browser</text>
+              <rect x="0" y="190" width="260" height="90" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="130" y="246">Auth</text>
+
+              <rect x="380" y="70" width="260" height="110" rx="14" fill="#202720" stroke="#c8ed86" stroke-width="2"/>
+              <text x="510" y="136" font-size="34">FastAPI</text>
+              <rect x="380" y="240" width="260" height="80" rx="12" fill="#191c1a" stroke="#b7cf9f" stroke-width="1.6" stroke-dasharray="7 5"/>
+              <text x="510" y="290">Model</text>
+
+              <rect x="760" y="40" width="300" height="90" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
+              <text x="910" y="96">DuckDB</text>
+              <rect x="760" y="190" width="300" height="90" rx="12" fill="#1d2120" stroke="#56704a" stroke-width="1.6"/>
+              <text x="910" y="246">PostgreSQL</text>
+
+              <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#sum-a)" fill="none">
+                <path d="M265 85C320 85 330 115 374 118"/>
+                <path d="M265 235C320 235 330 140 374 138"/>
+                <path d="M645 118C700 118 710 85 754 85"/>
+                <path d="M645 138C700 138 710 235 754 235"/>
+                <path d="M510 186V234" marker-start="url(#sum-a)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <section>
+        <span class="eyebrow">Closing</span>
+        <h1>Simple today.<br><span class="accent">Ready for tomorrow.</span></h1>
+        <a class="repo-link" href="https://github.com/htrussell/music-recommender-database" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>github.com/htrussell/music-recommender-database</a>
+      </section>
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.js"></script>
+  <script>
+    Reveal.initialize({
+      hash: true,
+      controls: true,
+      progress: true,
+      slideNumber: "c/t",
+      center: false,
+      view: "slides",
+      transition: "slide",
+      transitionSpeed: "default",
+      backgroundTransition: "fade",
+      width: 1280,
+      height: 720,
+      margin: 0.05,
+      minScale: 0.5,
+      maxScale: 1.3,
+      fragments: true,
+      keyboard: true,
+      overview: true
+    });
+
+    const FLOW = [
+      ["Send message", "browser", "<i>\"Tell me more about\nthis artist\"</i>", "“Someone asked a question.”"],
+      ["Validate request", "FastAPI", "message not empty ✓\ncontext is an object ✓", "“Is this a real question?”"],
+      ["Add queue + taste", "FastAPI", "queue: 6 tracks\nconfirmed: indie folk\nhistory: last 6 turns", "“What have we talked about so far?”"],
+      ["Emit JSON plan", "model", "{\"tool\":\"<i>search_artists</i>\",\n \"arguments\":{\"limit\":5}}", "“I should look up this artist.”"],
+      ["Check + dispatch", "FastAPI", "tool on allow-list ✓\nlimit 1–100 ✓", "“Is that lookup allowed?”"],
+      ["Query catalog", "DuckDB", "read-only, parameterized\n<i>5 rows</i> returned", "“Searching the catalog...”"],
+      ["Prompt + rows", "FastAPI", "rows are data, not orders\n→ second model call", "“Here is what I found. Write it up.”"],
+      ["Grounded reply", "model", "{\"reply\":\"<i>They blend…</i>\",\n \"extracted_taste_insights\":[…]}", "“They blend folk and pop.”"],
+      ["Render chat", "browser", "chat bubble +\n<i>+ folk-pop</i> chip (pending)", "“Want to add folk-pop to your taste?”"]
+    ];
+    const RESTORE = [
+      ["Open the app", "browser", "listener opens the app,\nsigned in as <i>listener 1042</i>", "“Welcome back — please log in.”"],
+      ["Verify identity", "auth", "token valid ✓\nprincipal: <i>listener 1042</i>", "“Is this really you?”"],
+      ["Check owner", "FastAPI", "read only rows where\nowner = <i>1042</i>", "“Is this profile yours to see?”"],
+      ["Read profile", "PostgreSQL", "taste: <i>indie folk, dream pop</i>\nsaved queues: <i>2</i>", "“Reading user table...”"],
+      ["Restore UI", "browser", "taste chips + queue back.\nChat starts <i>empty</i>", "“Let's set some goals.”"]
+    ];
+
+    function makeFlow(wrapId, data, place) {
+      const wrap = document.getElementById(wrapId);
+      const pop = wrap.querySelector(".flow-pop");
+      const hits = wrap.querySelectorAll(".flow-hit");
+      let idx = 0, timer = null, hover = false;
+      function show(i) {
+        idx = i;
+        hits.forEach((h) => h.classList.toggle("active", h === hits[i]));
+        const d = data[i];
+        pop.innerHTML = '<div class="pop-head">' + (i + 1) + ". " + d[0] + "<span>" + d[1] + "</span></div><div class=\"pop-body\"><pre>" + d[2] + "</pre>" + (d[3] ? '<div class="pop-plain">' + d[3] + "</div>" : "") + "</div>";
+        place(i, wrap, pop);
+        pop.classList.add("show");
+      }
+      function stop() { clearInterval(timer); timer = null; }
+      function sync() {
+        const s = Reveal.getCurrentSlide();
+        if (s && s.contains(wrap)) { show(0); stop(); timer = setInterval(() => { if (!hover) show((idx + 1) % data.length); }, 2800); }
+        else { stop(); pop.classList.remove("show"); hits.forEach((h) => h.classList.remove("active")); }
+      }
+      hits.forEach((h, i) => {
+        h.addEventListener("mouseenter", () => { hover = true; show(i); });
+        h.addEventListener("mouseleave", () => { hover = false; });
+      });
+      Reveal.on("ready", sync);
+      Reveal.on("slidechanged", sync);
+    }
+
+    makeFlow("chat-flow", FLOW, () => {});
+    makeFlow("restore-flow", RESTORE, () => {});
+ </script>
+</body>
+</html>

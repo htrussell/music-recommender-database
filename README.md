@@ -186,6 +186,11 @@ is unavailable or no match is found, choose another result, search on YouTube,
 or skip; it is not marked finished automatically. YouTube API quota applies.
 No key is sent to the browser or the matching model.
 
+The **Listen** tab shares the same player and offers a queue, seek, restart,
+skip, shuffle, and queue repeat. Repeat starts a new cycle after the queue ends,
+including previously skipped tracks. The same player remains available below
+session settings in **Chat**, so switching tabs does not stop playback.
+
 Automation examples:
 
 ```bash
@@ -338,6 +343,11 @@ Playlist and taste-profile review/save remain browser-session data. A listener
 profile is not written into the music database. Chat-inferred preferences stay
 as suggestions until the listener confirms each one; only confirmed
 preferences can influence recommendations or be saved in the browser session.
+In Chat, **Auto-confirm preferences** optionally confirms new suggestions
+without review; existing pending suggestions still require confirmation.
+Save the listener profile to retain confirmed preferences for the session.
+The chat header shows the default model and, after an AI reply, the model that
+actually responded, including any fallback.
 The demo can load one of the 4,000 sample profiles in
 `csv/music_streaming_habits_2026.csv` by listener ID. DuckDB reads that file as
 a separate, read-only profile view and identifies up to 40 catalog tracks
@@ -397,7 +407,9 @@ storage.
 
 For more detail, see the [architecture blueprint](reports/final/architecture.html),
 its [Markdown version](reports/final/architecture.md), and the
-[standalone ERD diagrams](reports/final/erd/).
+[standalone ERD diagrams](reports/final/erd/). The
+[data-access patterns slide deck](reports/final/data-access-patterns.html)
+briefly covers session restoration and chat-based catalog refinement.
 The user-serving and conversation-memory diagrams describe proposed schemas;
 they are not implemented or persisted by the current demo.
 

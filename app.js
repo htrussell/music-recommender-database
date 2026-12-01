@@ -6,8 +6,11 @@
         let NORMALIZED_PLAYLIST = null;
         let PENDING_PLAYLIST = null;
         let CHAT_HISTORY = [];
+        let CHAT_REQUEST_IN_FLIGHT = false;
+        let CHAT_LAST_MODEL = null;
         let CONFIRMED_TASTE_INSIGHTS = [];
         let PENDING_TASTE_INSIGHTS = [];
+        let AUTO_CONFIRM_PREFERENCES = false;
         let LAST_RECOMMENDATION_DATA = null;
         let DEMO_PROFILE = null;
         let WELCOME_REQUEST = 0;
@@ -59,6 +62,12 @@
                 renderCatalogTable();
                 setupCharCounter();
                 await loadSavedListenerProfile();
+                try {
+                    AUTO_CONFIRM_PREFERENCES = sessionStorage.getItem("autoConfirmPreferences") === "1";
+                    document.getElementById("autoConfirmPreferences").checked = AUTO_CONFIRM_PREFERENCES;
+                } catch (err) {
+                    showToast(`Could not read auto-confirm setting: ${err.message}`, "error");
+                }
                 checkLocalAiStatus();
                 loadScenario(1, false);
                 try {
@@ -75,6 +84,7 @@
         function showMainView() {
             document.getElementById("welcomeView").classList.add("hidden");
             document.getElementById("mainNavigation").classList.remove("hidden");
+            document.getElementById("appWorkspace").classList.remove("hidden");
             switchTab("prototype");
         }
 
@@ -171,6 +181,7 @@
             try {
                 sessionStorage.removeItem("goalModeListenerProfile");
                 sessionStorage.removeItem("goalModeWelcomeComplete");
+                sessionStorage.removeItem("autoConfirmPreferences");
             } catch (err) {
                 showToast(`Could not reset setup: ${err.message}`, "error");
                 return;
@@ -186,6 +197,8 @@
             DEMO_PROFILE = null;
             CONFIRMED_TASTE_INSIGHTS = [];
             PENDING_TASTE_INSIGHTS = [];
+            AUTO_CONFIRM_PREFERENCES = false;
+            document.getElementById("autoConfirmPreferences").checked = false;
             LAST_RECOMMENDATION_DATA = null;
             CATALOG_ITEMS = CATALOG_ITEMS.filter(item => !item.tags.includes("playlist-seed") && !item.tags.includes("demo-profile-seed"));
             document.getElementById("listenerTasteSummary").value = "";
@@ -216,6 +229,8 @@
             refreshChatContextDisplay();
             document.getElementById("prototypeTabView").classList.add("hidden");
             document.getElementById("chatTabView").classList.add("hidden");
+            document.getElementById("listenTabView").classList.add("hidden");
+            document.getElementById("appWorkspace").classList.add("hidden");
             document.getElementById("mainNavigation").classList.add("hidden");
             document.getElementById("welcomeView").classList.remove("hidden");
             document.getElementById("welcomeHeading").focus();
@@ -230,40 +245,62 @@
                 badge.className = "service-status is-ready";
                 badge.textContent = "Ready";
                 badge.title = data.model;
+                if (!CHAT_LAST_MODEL) {
+                    document.getElementById("chatModelStatus").textContent = data.chat_model
+                        ? `Chat model: ${data.chat_model} (default; may fall back)`
+                        : "Chat model unavailable";
+                }
             } catch (err) {
                 badge.className = "service-status is-unavailable";
                 badge.textContent = "AI unavailable";
+                if (!CHAT_LAST_MODEL) document.getElementById("chatModelStatus").textContent = "Chat service unavailable";
             }
         }
 
         function switchTab(tabId) {
             const protoView = document.getElementById("prototypeTabView");
             const chatView = document.getElementById("chatTabView");
+            const listenView = document.getElementById("listenTabView");
+            const workspace = document.getElementById("appWorkspace");
             const protoBtn = document.getElementById("tabBtnPrototype");
             const chatBtn = document.getElementById("tabBtnChat");
+            const listenBtn = document.getElementById("tabBtnListen");
 
             const activeClass = "tab-active px-4 py-2 text-xs font-semibold rounded-lg text-white transition flex items-center space-x-2";
             const inactiveClass = "px-4 py-2 text-xs font-semibold rounded-lg bg-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-700 transition flex items-center space-x-2 border border-slate-700";
 
             protoView.classList.add("hidden");
             chatView.classList.add("hidden");
+            listenView.classList.add("hidden");
             protoBtn.className = inactiveClass;
             chatBtn.className = inactiveClass;
+            listenBtn.className = inactiveClass;
             protoBtn.setAttribute("aria-selected", "false");
             chatBtn.setAttribute("aria-selected", "false");
+            listenBtn.setAttribute("aria-selected", "false");
+            workspace.dataset.view = tabId;
+            protoView.setAttribute("role", tabId === "prototype" ? "tabpanel" : "presentation");
+            if (tabId === "prototype") protoView.setAttribute("aria-labelledby", "tabBtnPrototype");
+            else protoView.removeAttribute("aria-labelledby");
 
             if (tabId === "prototype") {
                 protoView.classList.remove("hidden");
                 protoBtn.className = activeClass;
                 protoBtn.setAttribute("aria-selected", "true");
             } else if (tabId === "chat") {
-                closeYouTubePreview();
+                protoView.classList.remove("hidden");
                 chatView.classList.remove("hidden");
                 chatBtn.className = activeClass;
                 chatBtn.setAttribute("aria-selected", "true");
                 const dot = document.getElementById("chatContextDot");
                 if (dot) dot.classList.add("hidden");
                 refreshChatContextDisplay();
+            } else if (tabId === "listen") {
+                protoView.classList.remove("hidden");
+                listenView.classList.remove("hidden");
+                listenBtn.className = activeClass;
+                listenBtn.setAttribute("aria-selected", "true");
+                renderListenQueue();
             }
         }
 
@@ -955,6 +992,10 @@
             const data = await response.json();
             if (!response.ok) throw new Error(data.detail || `Local recommendation service HTTP ${response.status}`);
             if (!data.result || typeof data.result !== "object") throw new Error("Local recommendation service returned an invalid response.");
+            if (task === "chat" && typeof data.model === "string" && data.model) {
+                CHAT_LAST_MODEL = data.model;
+                document.getElementById("chatModelStatus").textContent = `Last AI reply: ${data.model}`;
+            }
             if (Array.isArray(data.catalog)) mergeDatabaseCatalogRows(data.catalog);
             return data.result;
         }
@@ -1698,6 +1739,11 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
         let YOUTUBE_QUEUE_BUILDING = false;
         let YOUTUBE_CHOICE_PENDING = false;
         let YOUTUBE_CHOICE_WARNING = "";
+        let YOUTUBE_SHUFFLE = false;
+        let YOUTUBE_REPEAT = false;
+        let YOUTUBE_SHUFFLE_ORDER = [];
+        let YOUTUBE_PROGRESS_TIMER = null;
+        let YOUTUBE_SEEKING = false;
 
         function youtubeTrackId(item, index) {
             return String(item.id ?? index);
@@ -1705,9 +1751,12 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
 
         function destroyYouTubePlayer() {
             YOUTUBE_PLAYER_VERSION++;
+            if (YOUTUBE_PROGRESS_TIMER !== null) window.clearInterval(YOUTUBE_PROGRESS_TIMER);
+            YOUTUBE_PROGRESS_TIMER = null;
             if (YOUTUBE_PLAYER) YOUTUBE_PLAYER.destroy();
             YOUTUBE_PLAYER = null;
             document.getElementById("youtubePreviewPlayer").innerHTML = "";
+            updateYouTubeProgress();
         }
 
         function resetYouTubeQueue() {
@@ -1715,6 +1764,8 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             YOUTUBE_PREVIEW_QUEUE = [];
             YOUTUBE_QUEUE_STATES = new Map();
             YOUTUBE_QUEUE_BUILDING = false;
+            YOUTUBE_SHUFFLE_ORDER = [];
+            renderListenQueue();
         }
 
         function closeYouTubePreview() {
@@ -1727,6 +1778,8 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             document.getElementById("youtubePreviewCandidates").innerHTML = "";
             document.getElementById("youtubePreviewOptions").classList.add("hidden");
             document.getElementById("youtubePreview").classList.add("hidden");
+            document.getElementById("appWorkspace").classList.remove("has-preview");
+            renderListenQueue();
         }
 
         function loadYouTubePlayerApi() {
@@ -1792,7 +1845,10 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
                 YOUTUBE_PLAYER = new YT.Player("youtubeEmbeddedPlayer", {
                     events: {
                         onReady: event => {
-                            if (version !== YOUTUBE_PLAYER_VERSION || !autoplay) return;
+                            if (version !== YOUTUBE_PLAYER_VERSION) return;
+                            updateYouTubeProgress(event.target);
+                            YOUTUBE_PROGRESS_TIMER = window.setInterval(() => updateYouTubeProgress(), 1000);
+                            if (!autoplay) return;
                             if (youtubePlayerMostlyVisible()) {
                                 document.getElementById("youtubePreviewStatus").textContent = "Starting next track. If playback doesn't begin, press play.";
                                 event.target.playVideo();
@@ -1827,14 +1883,92 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
                 if (card) card.classList.toggle("track-completed", !!state);
                 if (label) label.textContent = state === "finished" ? "Finished" : state === "skipped" ? "Skipped" : "";
             });
+            renderListenQueue();
+        }
+
+        function youtubeQueueOrder() {
+            const ids = YOUTUBE_PREVIEW_QUEUE.flatMap((item, index) => item ? [youtubeTrackId(item, index)] : []);
+            if (!YOUTUBE_SHUFFLE) return ids;
+            YOUTUBE_SHUFFLE_ORDER = YOUTUBE_SHUFFLE_ORDER.filter(id => ids.includes(id));
+            ids.forEach(id => {
+                if (!YOUTUBE_SHUFFLE_ORDER.includes(id)) {
+                    const position = Math.floor(Math.random() * (YOUTUBE_SHUFFLE_ORDER.length + 1));
+                    YOUTUBE_SHUFFLE_ORDER.splice(position, 0, id);
+                }
+            });
+            return YOUTUBE_SHUFFLE_ORDER;
+        }
+
+        function renderListenQueue() {
+            const order = youtubeQueueOrder();
+            const activeIndex = YOUTUBE_PREVIEW_QUEUE.findIndex((item, index) => item && youtubeTrackId(item, index) === YOUTUBE_ACTIVE_TRACK_ID);
+            const active = YOUTUBE_PREVIEW_QUEUE[activeIndex];
+            document.getElementById("listenCurrentTrack").textContent = active
+                ? `${active.title} — ${active.artist}` : "Choose a track from your queue.";
+            document.getElementById("listenSkip").disabled = !active;
+            document.getElementById("listenQueueCount").textContent = `${order.filter(id => !YOUTUBE_QUEUE_STATES.has(id) && id !== YOUTUBE_ACTIVE_TRACK_ID).length} remaining`;
+            document.getElementById("listenQueueList").innerHTML = order.length ? order.map(id => {
+                const index = YOUTUBE_PREVIEW_QUEUE.findIndex((item, itemIndex) => item && youtubeTrackId(item, itemIndex) === id);
+                const item = YOUTUBE_PREVIEW_QUEUE[index];
+                const state = id === YOUTUBE_ACTIVE_TRACK_ID ? "Now playing" : YOUTUBE_QUEUE_STATES.get(id);
+                return `<button type="button" class="listen-track${id === YOUTUBE_ACTIVE_TRACK_ID ? " is-active" : ""}" onclick="openYouTubePreview(${index})">` +
+                    `<span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.artist)}</small></span>` +
+                    `<span class="listen-track-state">${escapeHtml(state || "Play")}</span></button>`;
+            }).join("") : '<p class="listen-empty">Generate a queue in Discover to start listening.</p>';
+        }
+
+        function toggleYouTubeShuffle() {
+            YOUTUBE_SHUFFLE = !YOUTUBE_SHUFFLE;
+            YOUTUBE_SHUFFLE_ORDER = [];
+            document.getElementById("listenShuffle").setAttribute("aria-pressed", String(YOUTUBE_SHUFFLE));
+            renderListenQueue();
+        }
+
+        function toggleYouTubeRepeat() {
+            YOUTUBE_REPEAT = !YOUTUBE_REPEAT;
+            document.getElementById("listenRepeat").setAttribute("aria-pressed", String(YOUTUBE_REPEAT));
+        }
+
+        function updateYouTubeProgress(player = YOUTUBE_PLAYER) {
+            const available = !!player && typeof player.getDuration === "function" && typeof player.getCurrentTime === "function";
+            const duration = available ? player.getDuration() : 0;
+            const current = available ? player.getCurrentTime() : 0;
+            const seek = document.getElementById("listenSeek");
+            const valid = Number.isFinite(duration) && duration > 0 && Number.isFinite(current);
+            seek.disabled = !valid;
+            document.getElementById("listenRestart").disabled = !available;
+            seek.max = valid ? duration : 0;
+            if (!YOUTUBE_SEEKING) seek.value = valid ? current : 0;
+            document.getElementById("listenElapsed").textContent = formatDuration(valid ? current * 1000 : 0);
+            document.getElementById("listenDuration").textContent = formatDuration(valid ? duration * 1000 : 0);
+        }
+
+        function seekYouTubeTrack(value) {
+            const seconds = Number(value);
+            if (YOUTUBE_PLAYER && typeof YOUTUBE_PLAYER.seekTo === "function" && Number.isFinite(seconds)) {
+                YOUTUBE_PLAYER.seekTo(Math.max(0, seconds), true);
+                updateYouTubeProgress();
+            }
+        }
+
+        function restartYouTubeTrack() {
+            seekYouTubeTrack(0);
         }
 
         function advanceYouTubeQueue(afterId) {
-            const currentIndex = YOUTUBE_PREVIEW_QUEUE.findIndex((item, index) => item && youtubeTrackId(item, index) === afterId);
-            const nextIndex = YOUTUBE_PREVIEW_QUEUE.findIndex((item, index) =>
-                index > currentIndex && item && !YOUTUBE_QUEUE_STATES.has(youtubeTrackId(item, index))
-            );
-            if (currentIndex >= 0 && nextIndex >= 0) {
+            const order = youtubeQueueOrder();
+            const nextId = YOUTUBE_SHUFFLE
+                ? order.find(id => !YOUTUBE_QUEUE_STATES.has(id) && id !== afterId)
+                : order.slice(order.indexOf(afterId) + 1).find(id => !YOUTUBE_QUEUE_STATES.has(id));
+            let nextIndex = YOUTUBE_PREVIEW_QUEUE.findIndex((item, index) => item && youtubeTrackId(item, index) === nextId);
+            if (order.length && nextIndex < 0 && YOUTUBE_REPEAT && !YOUTUBE_QUEUE_BUILDING) {
+                YOUTUBE_QUEUE_STATES.clear();
+                if (YOUTUBE_SHUFFLE) YOUTUBE_SHUFFLE_ORDER = [];
+                const firstId = youtubeQueueOrder()[0];
+                nextIndex = YOUTUBE_PREVIEW_QUEUE.findIndex((item, index) => item && youtubeTrackId(item, index) === firstId);
+                updateYouTubeQueueStates();
+            }
+            if (nextIndex >= 0) {
                 YOUTUBE_WAITING_AFTER_ID = null;
                 openYouTubePreview(nextIndex, true);
                 return;
@@ -1850,6 +1984,7 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             document.getElementById("youtubePreviewStatus").textContent = YOUTUBE_QUEUE_BUILDING
                 ? "Waiting for more tracks as the queue is built."
                 : "You've reached the end of the queue.";
+            renderListenQueue();
         }
 
         function finishYouTubeTrack(state) {
@@ -1904,6 +2039,8 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             options.classList.add("hidden");
             options.open = false;
             document.getElementById("youtubeSkipBtn").disabled = false;
+            document.getElementById("appWorkspace").classList.add("has-preview");
+            renderListenQueue();
             YOUTUBE_PREVIEW_CANDIDATES = [];
             panel.classList.remove("hidden");
             if (!autoplay) panel.scrollIntoView({ block: "nearest" });
@@ -2223,6 +2360,16 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             `).join("");
         }
 
+        function setAutoConfirmPreferences(enabled) {
+            try {
+                sessionStorage.setItem("autoConfirmPreferences", enabled ? "1" : "0");
+                AUTO_CONFIRM_PREFERENCES = enabled;
+            } catch (err) {
+                document.getElementById("autoConfirmPreferences").checked = AUTO_CONFIRM_PREFERENCES;
+                showToast(`Could not save auto-confirm setting: ${err.message}`, "error");
+            }
+        }
+
         function confirmTasteInsight(index) {
             if (!Number.isInteger(index) || index < 0 || index >= PENDING_TASTE_INSIGHTS.length) return;
             const [insight] = PENDING_TASTE_INSIGHTS.splice(index, 1);
@@ -2281,7 +2428,7 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
                 container.innerHTML = `
                     <div class="flex items-start space-x-3">
                         <div class="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-white text-[11px] flex-shrink-0 mt-0.5 shadow">
-                            <i class="fa-solid fa-headphones"></i>
+                            <i class="fa-solid fa-music" aria-hidden="true"></i>
                         </div>
                         <div class="bg-slate-900/90 border border-slate-700/80 rounded-2xl rounded-tl-none p-3.5 text-xs text-slate-200 max-w-xl space-y-2 shadow-sm">
                             <p class="leading-relaxed">Chat history cleared. What kind of audio or playlist goals are you planning next?</p>
@@ -2388,7 +2535,7 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
 
             const avatar = isUser
                 ? `<div class="w-7 h-7 rounded-full bg-slate-700 border border-slate-600 flex items-center justify-center text-white text-[11px] flex-shrink-0 mt-0.5 shadow"><i class="fa-solid fa-user"></i></div>`
-                : `<div class="w-7 h-7 rounded-full bg-gradient-to-tr from-purple-600 to-blue-500 flex items-center justify-center text-white text-[11px] flex-shrink-0 mt-0.5 shadow"><i class="fa-solid fa-sparkles"></i></div>`;
+                : `<div class="w-7 h-7 rounded-full bg-gradient-to-tr from-purple-600 to-blue-500 flex items-center justify-center text-white text-[11px] flex-shrink-0 mt-0.5 shadow"><i class="fa-solid fa-music" aria-hidden="true"></i></div>`;
 
             let actionHtml = "";
             if (actionCard && actionCard.goal) {
@@ -2442,7 +2589,8 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
         async function sendChatMessage() {
             const input = document.getElementById("chatTextInput");
             const userText = input ? input.value.trim() : "";
-            if (!userText) return;
+            if (!userText || CHAT_REQUEST_IN_FLIGHT) return;
+            CHAT_REQUEST_IN_FLIGHT = true;
 
             appendMessageToFeed("user", userText);
             input.value = "";
@@ -2531,13 +2679,19 @@ NEW LISTENER MESSAGE:
                     response.extracted_taste_insights.forEach(insight => {
                         const clean = typeof insight === "string" ? insight.trim() : "";
                         if (clean && !CONFIRMED_TASTE_INSIGHTS.includes(clean) && !PENDING_TASTE_INSIGHTS.includes(clean)) {
-                            PENDING_TASTE_INSIGHTS.push(clean);
+                            (AUTO_CONFIRM_PREFERENCES ? CONFIRMED_TASTE_INSIGHTS : PENDING_TASTE_INSIGHTS).push(clean);
                             addedSuggestions += 1;
                         }
                     });
                     if (addedSuggestions) {
                         renderPendingTasteInsights();
-                        showToast(`${addedSuggestions} preference suggestion(s) added for your review. Confirm any you want to use.`, "info");
+                        if (AUTO_CONFIRM_PREFERENCES) {
+                            renderLearnedTasteNotes();
+                            document.getElementById("profileSaveStatus").textContent = "Unsaved preference changes";
+                            showToast(`${addedSuggestions} preference(s) auto-confirmed. Save your listener profile to retain them for this session.`, "info");
+                        } else {
+                            showToast(`${addedSuggestions} preference suggestion(s) added for your review. Confirm any you want to use.`, "info");
+                        }
                     }
                 }
 
@@ -2548,6 +2702,7 @@ NEW LISTENER MESSAGE:
                 appendMessageToFeed("assistant", "I couldn't prepare a reply. Please try again; if the issue persists, check the AI service.");
                 showToast("Could not prepare a chat reply. Check the console for details.", "error");
             } finally {
+                CHAT_REQUEST_IN_FLIGHT = false;
                 if (typingEl) typingEl.classList.add("hidden");
                 if (sendBtn) {
                     sendBtn.disabled = false;
