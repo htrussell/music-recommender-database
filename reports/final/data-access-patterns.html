@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -127,6 +127,7 @@
         <span class="eyebrow">Goal Mode · data architecture</span>
         <h1>Data access patterns</h1>
         <div class="title-rule"></div>
+        <p class="lead">How a returning listener is restored from PostgreSQL, and how chat reaches the catalog without a database key.</p>
         <div class="diagram-card" style="margin-top:26px">
           <svg viewBox="0 0 1100 150" role="img" aria-label="Overview: two access patterns and one shared rule">
             <defs><marker id="ov-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
@@ -148,7 +149,7 @@
       <section>
       <section>
         <span class="eyebrow">Pattern 1 · returning listener</span>
-        <h2>Restore from the database</h2>
+        <h2>Restore from the database<span class="vertical-hint">↓ details</span></h2>
         <div class="flow-wrap" id="restore-flow">
         <div class="diagram-card">
           <svg viewBox="0 0 1100 340" role="img" aria-label="Target restore in two lanes: the listener sees the browser sign in and the restored UI on the frontend lane; identity, FastAPI owner check, and the PostgreSQL profile read happen on the backend lane">
@@ -156,18 +157,23 @@
             <g font-family="Inter, sans-serif" text-anchor="middle">
               <rect x="0" y="0" width="1100" height="140" rx="14" fill="#151816" stroke="#303630"/>
               <rect x="0" y="160" width="1100" height="180" rx="14" fill="#151816" stroke="#303630"/>
-              <text x="550" y="26" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2" text-anchor="middle">FRONTEND</text>
-              <text x="550" y="186" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2" text-anchor="middle">BACKEND</text>
+              <text x="550" y="26" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2" text-anchor="middle">FRONTEND · WHAT THE LISTENER SEES</text>
+              <text x="550" y="186" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2" text-anchor="middle">BACKEND · THE DATA PATTERN</text>
               <rect x="24" y="36" width="170" height="92" rx="12" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
-              <text x="109" y="92" fill="#c8ed86" font-size="27" font-weight="700">Browser</text>
+              <text x="109" y="76" fill="#c8ed86" font-size="27" font-weight="700">Browser</text>
+              <text x="109" y="106" fill="#aab4a5" font-size="20">signed in</text>
               <rect x="912" y="36" width="170" height="92" rx="12" fill="#202720" stroke="#56704a" stroke-width="1.6"/>
-              <text x="997" y="92" fill="#c8ed86" font-size="27" font-weight="700">Restored</text>
+              <text x="997" y="76" fill="#c8ed86" font-size="27" font-weight="700">Restored</text>
+              <text x="997" y="106" fill="#aab4a5" font-size="20">UI state</text>
               <rect x="246" y="214" width="170" height="92" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
-              <text x="331" y="270" fill="#c8ed86" font-size="27" font-weight="700">Identity</text>
+              <text x="331" y="254" fill="#c8ed86" font-size="27" font-weight="700">Identity</text>
+              <text x="331" y="284" fill="#a8d9dc" font-size="20">auth token</text>
               <rect x="468" y="214" width="170" height="92" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
-              <text x="553" y="270" fill="#c8ed86" font-size="27" font-weight="700">FastAPI</text>
+              <text x="553" y="254" fill="#c8ed86" font-size="27" font-weight="700">FastAPI</text>
+              <text x="553" y="284" fill="#a8d9dc" font-size="20">owner check</text>
               <rect x="690" y="214" width="170" height="92" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
-              <text x="775" y="270" fill="#c8ed86" font-size="24" font-weight="700">PostgreSQL</text>
+              <text x="775" y="254" fill="#c8ed86" font-size="27" font-weight="700">PostgreSQL</text>
+              <text x="775" y="284" fill="#aab4a5" font-size="20">user profile</text>
               <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#p1-a)" fill="none">
                 <path d="M109 132V260H240"/><path d="M420 260H462"/><path d="M642 260H684"/><path d="M864 260H997V134"/>
               </g>
@@ -189,11 +195,11 @@
         <span class="eyebrow">Pattern 1 · access per step</span>
         <h2>What each step actually reads</h2>
         <div class="step-grid">
-          <div class="step-row"><h3>1 Browser</h3><div class="code"><b>GET</b> /profile + <i>token</i></div><span>→</span><div class="code">FastAPI</div></div>
-          <div class="step-row"><h3>2 Identity</h3><div class="code">verify token</div><span>→</span><div class="code">auth_subject = <i>"idp|a91f…"</i></div></div>
-          <div class="step-row"><h3>3 FastAPI</h3><div class="code">auth_subject</div><span>→</span><div class="code"><b>SELECT</b> user_id <b>WHERE</b> sub = $1</div></div>
-          <div class="step-row"><h3>4 Postgres</h3><div class="code"><b>WHERE</b> user_id = $1</div><span>→</span><div class="code">profile · prefs · queues</div></div>
-          <div class="step-row"><h3>5 Restored</h3><div class="code">{ summary, prefs, queues }</div><span>→</span><div class="code">Browser</div></div>
+          <div class="step-row"><h3>1 Browser</h3><div class="code"><b>GET</b> /profile<br>Bearer <i>&lt;token&gt;</i></div><span>→</span><div class="code">request reaches FastAPI</div></div>
+          <div class="step-row"><h3>2 Identity</h3><div class="code">verify token<br>signature · expiry</div><span>→</span><div class="code">auth_subject = <i>"idp|a91f…"</i></div></div>
+          <div class="step-row"><h3>3 FastAPI</h3><div class="code">client user_id <u>ignored</u></div><span>→</span><div class="code"><b>SELECT</b> user_id <b>FROM</b> app_user<br><b>WHERE</b> auth_subject = $1</div></div>
+          <div class="step-row"><h3>4 Postgres</h3><div class="code"><b>WHERE</b> user_id = $1<br>profile · prefs · queues</div><span>→</span><div class="code">1 profile row<br>n prefs · n queues</div></div>
+          <div class="step-row"><h3>5 Restored</h3><div class="code">{ summary, prefs[ ],<br>&nbsp;queues[ ] }</div><span>→</span><div class="code">taste chips · saved queue</div></div>
         </div>
       </section>
       </section>
@@ -206,6 +212,7 @@
             <g font-family="Inter, sans-serif">
               <rect x="0" y="10" width="350" height="310" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
               <text x="24" y="58" fill="#c8ed86" font-size="27" font-weight="700">Session storage</text>
+              <text x="24" y="88" fill="#aab4a5" font-size="16" font-family="JetBrains Mono, monospace">current demo</text>
               <g fill="#dce2d7" font-size="21">
                 <text x="24" y="136">✓ No server state</text>
                 <text x="24" y="174">✓ Per-tab scope</text>
@@ -216,6 +223,7 @@
 
               <rect x="375" y="10" width="350" height="310" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
               <text x="399" y="58" fill="#c8ed86" font-size="27" font-weight="700">Cookie / JWT</text>
+              <text x="399" y="88" fill="#aab4a5" font-size="16" font-family="JetBrains Mono, monospace">trusted identity</text>
               <g fill="#dce2d7" font-size="21">
                 <text x="399" y="136">✓ Verified per call</text>
                 <text x="399" y="174">✓ Enables ownership</text>
@@ -226,6 +234,7 @@
 
               <rect x="750" y="10" width="350" height="310" rx="14" fill="#202720" stroke="#c8ed86" stroke-width="2"/>
               <text x="774" y="58" fill="#c8ed86" font-size="27" font-weight="700">PostgreSQL</text>
+              <text x="774" y="88" fill="#aab4a5" font-size="16" font-family="JetBrains Mono, monospace">durable store</text>
               <g fill="#dce2d7" font-size="21">
                 <text x="774" y="136">✓ Durable, per owner</text>
                 <text x="774" y="174">✓ Saved queues</text>
@@ -236,12 +245,13 @@
             </g>
           </svg>
         </div>
+        <p class="caption"><strong class="accent">Target:</strong> auth → owner-scoped PostgreSQL read. Kafka stays downstream.</p>
       </section>
 
       <section>
       <section>
         <span class="eyebrow">Pattern 2 · chat refinement</span>
-        <h2>A message becomes a bounded tool plan</h2>
+        <h2>A message becomes a bounded tool plan<span class="vertical-hint">↓ details</span></h2>
         <div class="diagram-card">
           <div class="flow-wrap" id="chat-flow">
           <svg viewBox="0 0 1100 330" role="img" aria-label="Chat refinement: listener sends a message, FastAPI prompts the model for a JSON plan, validates and runs it against DuckDB, then the model writes a grounded reply that the browser renders">
@@ -301,52 +311,63 @@
           <div class="flow-pop wide" id="flow-pop"></div>
           </div>
         </div>
+        <p class="caption">The model is prompted for a JSON plan, not native tool calling. FastAPI validates and runs it.</p>
       </section>
 
       <section>
         <span class="eyebrow">Pattern 2 · detail</span>
         <h2>Why this counts as a simple agent</h2>
+        <p class="lead" style="margin:0">Like a record-store clerk: listens, checks the shelves, then recommends.</p>
         <div class="agent-steps"><span>1 · Listen</span><i>→</i><span>2 · Decide</span><i>→</i><span>3 · Act</span><i>→</i><span>4 · Answer</span></div>
         <div class="grid-2">
           <div class="card">
             <h3>CHATBOT + TOOLS</h3>
-            <p>Fixed steps: search, then answer.</p>
+            <p>Fixed steps, every time: search, then answer.</p>
           </div>
           <div class="card highlight">
             <h3>THIS AGENT</h3>
-            <p>The model chooses the path.</p>
+            <p>The model chooses the path: skip the catalog, pick a tool, or fall back.</p>
           </div>
         </div>
+        <p class="caption">Autonomy is bounded: one plan per message, and you confirm every suggestion.</p>
       </section>
       </section>
 
       <section>
       <section>
         <span class="eyebrow">Pattern 2 · planner decision</span>
-        <h2>One request, three possible reads</h2>
+        <h2>One request, three possible reads<span class="vertical-hint">↓ details</span></h2>
         <div class="diagram-card">
-          <svg viewBox="0 0 1100 340" role="img" aria-label="Decision tree: the model plan leads to no lookup, a DuckDB tool, or a PostgreSQL manual query, and bounded rows return to the model prompt">
+          <svg viewBox="0 0 1100 480" role="img" aria-label="Decision tree: the model plan leads to no catalog read, a DuckDB tool, or the PostgreSQL manual-query and backup path, and bounded rows return to the model prompt">
             <defs><marker id="p2d-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
             <g font-family="Inter, sans-serif" text-anchor="middle">
               <rect x="340" y="0" width="420" height="68" rx="12" fill="#202720" stroke="#c8ed86" stroke-width="2"/>
-              <text x="550" y="44" fill="#c8ed86" font-size="28" font-weight="700">Model picks a plan</text>
+              <text x="550" y="32" fill="#c8ed86" font-size="26" font-weight="700">Model picks a plan</text>
+              <text x="550" y="57" fill="#aab4a5" font-size="18">Granite · Gemma as backup</text>
               <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#p2d-a)" fill="none">
                 <path d="M440 68C300 90 180 94 180 112"/><path d="M550 68V112"/><path d="M660 68C800 90 920 94 920 112"/>
               </g>
-              <rect x="10" y="112" width="340" height="130" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.8"/>
-              <text x="180" y="166" fill="#c8ed86" font-size="30" font-weight="700">No lookup</text>
-              <text x="180" y="208" fill="#dce2d7" font-size="21">Answer directly</text>
-              <rect x="380" y="112" width="340" height="130" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.8"/>
-              <text x="550" y="166" fill="#c8ed86" font-size="30" font-weight="700">DuckDB tool</text>
-              <text x="550" y="208" fill="#dce2d7" font-size="21">Normal catalog read</text>
-              <rect x="750" y="112" width="340" height="130" rx="14" fill="#1d2120" stroke="#56704a" stroke-width="1.8"/>
-              <text x="920" y="166" fill="#c8ed86" font-size="30" font-weight="700">PostgreSQL</text>
-              <text x="920" y="208" fill="#dce2d7" font-size="21">Manual query · backup</text>
+              <rect x="10" y="112" width="340" height="236" rx="14" fill="#191c1a" stroke="#303630" stroke-width="1.8"/>
+              <text x="180" y="156" fill="#c8ed86" font-size="28" font-weight="700">No lookup</text>
+              <text x="180" y="184" fill="#b7cf9f" font-size="16" font-weight="700" letter-spacing="1.5">ANSWER DIRECTLY</text>
+              <path d="M34 202H326" stroke="#303630"/>
+              <g fill="#e4eadf" font-size="19"><text x="180" y="236">Thanks! · Why that pick?</text><text x="180" y="272">Uses queue + taste</text><text x="180" y="308" fill="#aab4a5">0 queries</text></g>
+              <rect x="380" y="112" width="340" height="236" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.8"/>
+              <text x="550" y="156" fill="#c8ed86" font-size="28" font-weight="700">DuckDB tool</text>
+              <text x="550" y="184" fill="#b7cf9f" font-size="16" font-weight="700" letter-spacing="1.5">NORMAL PATH</text>
+              <path d="M404 202H696" stroke="#303630"/>
+              <g fill="#e4eadf" font-size="19"><text x="550" y="236">Tool from the allow-list</text><text x="550" y="272">Read-only, parameterized</text><text x="550" y="308" fill="#aab4a5">Up to 100 rows</text></g>
+              <rect x="750" y="112" width="340" height="236" rx="14" fill="#1d2120" stroke="#56704a" stroke-width="1.8"/>
+              <text x="920" y="156" fill="#c8ed86" font-size="28" font-weight="700">PostgreSQL</text>
+              <text x="920" y="184" fill="#b7cf9f" font-size="16" font-weight="700" letter-spacing="1.5">MANUAL + BACKUP</text>
+              <path d="M774 202H1066" stroke="#303630"/>
+              <g fill="#e4eadf" font-size="19"><text x="920" y="236">Manual SELECT query</text><text x="920" y="272">Backup if DuckDB is down</text><text x="920" y="308" fill="#aab4a5">One statement, 8 s cap</text></g>
               <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#p2d-a)" fill="none">
-                <path d="M180 242V282"/><path d="M550 242V282"/><path d="M920 242V282"/>
+                <path d="M180 348V396"/><path d="M550 348V396"/><path d="M920 348V396"/>
               </g>
-              <rect x="60" y="282" width="980" height="58" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.8"/>
-              <text x="550" y="320" fill="#c8ed86" font-size="26" font-weight="700">Bounded rows go to the model</text>
+              <rect x="60" y="396" width="980" height="76" rx="14" fill="#202720" stroke="#56704a" stroke-width="1.8"/>
+              <text x="550" y="428" fill="#c8ed86" font-size="26" font-weight="700">Bounded rows go into the model prompt</text>
+              <text x="550" y="456" fill="#aab4a5" font-size="18">Rows are data, not orders · the model writes the grounded reply</text>
             </g>
           </svg>
         </div>
@@ -380,9 +401,9 @@
       <section>
       <section>
         <span class="eyebrow">Pattern 2 · preference lifecycle</span>
-        <h2>Suggestions need your confirmation</h2>
+        <h2>Suggestions need your confirmation<span class="vertical-hint">↓ details</span></h2>
         <div class="diagram-card">
-          <svg viewBox="0 0 1100 180" role="img" aria-label="Preference lifecycle: model suggests, listener reviews, confirmed state feeds Goal Mode, optional session save">
+          <svg viewBox="0 0 1100 230" role="img" aria-label="Preference lifecycle: model suggests, listener reviews, confirmed state feeds Goal Mode, optional session save">
             <defs><marker id="pl-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
             <g font-family="Inter, sans-serif" text-anchor="middle">
               <rect x="0" y="20" width="240" height="140" rx="12" fill="#191c1a" stroke="#303630" stroke-width="1.6"/>
@@ -404,8 +425,15 @@
               <g stroke="#b7cf9f" stroke-width="2" marker-end="url(#pl-a)" fill="none">
                 <path d="M244 90H281"/><path d="M531 90H567"/><path d="M817 90H854"/>
               </g>
+
+              <text x="407" y="206" fill="#aab4a5" font-size="18">dismissed → dropped</text>
             </g>
           </svg>
+        </div>
+        <div class="metric-row" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+          <div class="metric"><strong>0</strong><span>DB connections for the model</span></div>
+          <div class="metric"><strong>100</strong><span>max catalog rows</span></div>
+          <div class="metric"><strong>40</strong><span>max sample-profile tracks</span></div>
         </div>
       </section>
 
@@ -424,7 +452,7 @@
         <span class="eyebrow">Alternatives · access shape</span>
         <h2>Match the store to the read</h2>
         <div class="diagram-card">
-          <svg viewBox="0 0 1100 220" role="img" aria-label="Each access need mapped to the current choice and an alternative">
+          <svg viewBox="0 0 1100 350" role="img" aria-label="Each access need mapped to the current choice and an alternative">
             <defs><marker id="as-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b7cf9f"/></marker></defs>
             <g font-family="Inter, sans-serif" font-size="21">
               <text x="0" y="16" fill="#b7cf9f" font-size="15" font-weight="700" letter-spacing="2">NEED</text>
@@ -443,12 +471,20 @@
                 <rect x="0" y="152" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630"/><text x="20" y="186" fill="#dce2d7">Model → data</text>
                 <rect x="400" y="152" width="320" height="52" rx="10" fill="#202720" stroke="#56704a"/><text x="420" y="186" fill="#c8ed86" font-weight="700">Prompted JSON plan</text>
                 <rect x="780" y="152" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630" stroke-dasharray="5 4"/><text x="800" y="186" fill="#aab4a5">Native tool calling</text>
+
+                <rect x="0" y="214" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630"/><text x="20" y="248" fill="#dce2d7">Semantic recall</text>
+                <rect x="400" y="214" width="320" height="52" rx="10" fill="#202720" stroke="#56704a"/><text x="420" y="248" fill="#c8ed86" font-weight="700">Optional pgvector</text>
+                <rect x="780" y="214" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630" stroke-dasharray="5 4"/><text x="800" y="248" fill="#aab4a5">Lexical search</text>
+
+                <rect x="0" y="276" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630"/><text x="20" y="310" fill="#dce2d7">Chat memory</text>
+                <rect x="400" y="276" width="320" height="52" rx="10" fill="#202720" stroke="#56704a"/><text x="420" y="310" fill="#c8ed86" font-weight="700">In-memory history</text>
+                <rect x="780" y="276" width="320" height="52" rx="10" fill="#191c1a" stroke="#303630" stroke-dasharray="5 4"/><text x="800" y="310" fill="#aab4a5">Persistent store</text>
               </g>
               <g stroke="#b7cf9f" stroke-width="1.8" marker-end="url(#as-a)" fill="none">
-                <path d="M325 54H394"/><path d="M325 116H394"/><path d="M325 178H394"/>
+                <path d="M325 54H394"/><path d="M325 116H394"/><path d="M325 178H394"/><path d="M325 240H394"/><path d="M325 302H394"/>
               </g>
               <g stroke="#3a4439" stroke-width="1.6" stroke-dasharray="4 4" fill="none">
-                <path d="M725 54H774"/><path d="M725 116H774"/><path d="M725 178H774"/>
+                <path d="M725 54H774"/><path d="M725 116H774"/><path d="M725 178H774"/><path d="M725 240H774"/><path d="M725 302H774"/>
               </g>
             </g>
           </svg>
