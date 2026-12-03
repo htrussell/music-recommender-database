@@ -403,42 +403,6 @@
             <details class="chat-context" open>
                 <summary><span><i class="fa-solid fa-sliders" aria-hidden="true"></i> Session & preferences <span id="chatPendingBadge" class="chat-pending" role="status"></span></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
                 <div class="chat-context-content">
-            <!-- Context Card -->
-            <div class="glass-panel rounded-2xl p-4 shadow-xl space-y-3">
-                <div class="flex items-center justify-between border-b border-slate-700 pb-2.5">
-                    <h2 class="text-xs font-semibold text-white flex items-center">
-                        Your session
-                    </h2>
-                    <span id="chatSyncStatusBadge" class="bg-blue-900/50 text-blue-300 border border-blue-700/40 px-2 py-0.5 rounded text-[10px] font-mono">
-                        Synced
-                    </span>
-                </div>
-
-                <div id="chatActiveGoalCard" class="bg-slate-900/80 border border-slate-700/80 rounded-lg p-3 text-xs space-y-2">
-                    <div>
-                        <span class="text-[10px] text-slate-400 block">Current goal</span>
-                        <p id="chatContextGoalText" class="text-slate-200 font-medium mt-0.5 italic">None set yet</p>
-                    </div>
-                    <div class="flex items-center justify-between pt-1 border-t border-slate-800 text-[11px]">
-                        <span class="text-slate-400">Budget: <strong id="chatContextBudget" class="text-slate-200 font-mono">30m</strong></span>
-                        <span class="text-slate-400">Exclusions: <strong id="chatContextExclusions" class="text-slate-200">None</strong></span>
-                    </div>
-                </div>
-
-                <!-- Snapshot of Current Queue in Chat Sidebar -->
-                <div>
-                    <div class="flex justify-between items-center mb-1.5">
-                        <span class="text-[11px] font-medium text-slate-300">Current queue</span>
-                        <span id="chatQueueCountBadge" class="text-[10px] text-slate-400 font-mono">0 tracks</span>
-                    </div>
-                    <div id="chatQueueSnapshotList" class="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                        <p class="text-[11px] text-slate-500 italic p-2 bg-slate-900/50 rounded border border-slate-800 text-center">
-                            Build a queue to discuss it here.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
             <!-- Conversational Preference Review -->
             <div class="glass-panel rounded-2xl p-4 shadow-xl space-y-3 flex-1 flex flex-col justify-between">
                 <div class="space-y-2">
@@ -478,6 +442,42 @@
                         class="w-full bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-300 text-[10px] py-1 rounded transition border border-slate-800">
                         Reset Chat Preferences
                     </button>
+                </div>
+            </div>
+
+            <!-- Context Card -->
+            <div class="glass-panel rounded-2xl p-4 shadow-xl space-y-3">
+                <div class="flex items-center justify-between border-b border-slate-700 pb-2.5">
+                    <h2 class="text-xs font-semibold text-white flex items-center">
+                        Your session
+                    </h2>
+                    <span id="chatSyncStatusBadge" class="bg-blue-900/50 text-blue-300 border border-blue-700/40 px-2 py-0.5 rounded text-[10px] font-mono">
+                        Synced
+                    </span>
+                </div>
+
+                <div id="chatActiveGoalCard" class="bg-slate-900/80 border border-slate-700/80 rounded-lg p-3 text-xs space-y-2">
+                    <div>
+                        <span class="text-[10px] text-slate-400 block">Current goal</span>
+                        <p id="chatContextGoalText" class="text-slate-200 font-medium mt-0.5 italic">None set yet</p>
+                    </div>
+                    <div class="flex items-center justify-between pt-1 border-t border-slate-800 text-[11px]">
+                        <span class="text-slate-400">Budget: <strong id="chatContextBudget" class="text-slate-200 font-mono">30m</strong></span>
+                        <span class="text-slate-400">Exclusions: <strong id="chatContextExclusions" class="text-slate-200">None</strong></span>
+                    </div>
+                </div>
+
+                <!-- Snapshot of Current Queue in Chat Sidebar -->
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <span class="text-[11px] font-medium text-slate-300">Current queue</span>
+                        <span id="chatQueueCountBadge" class="text-[10px] text-slate-400 font-mono">0 tracks</span>
+                    </div>
+                    <div id="chatQueueSnapshotList" class="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        <p class="text-[11px] text-slate-500 italic p-2 bg-slate-900/50 border border-slate-800 rounded text-center">
+                            Build a queue to discuss it here.
+                        </p>
+                    </div>
                 </div>
             </div>
                 </div>
@@ -561,7 +561,7 @@
                     </button>
                 </form>
                 <div class="flex items-center justify-between mt-2 px-1 text-[10px] text-slate-400">
-                    <span>AI-powered chat • Read-only music catalog access</span>
+                    <span>AI-powered chat • Choose which chat suggestions to add to your queue</span>
                 </div>
             </div>
         </section>

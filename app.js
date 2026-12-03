@@ -6,12 +6,15 @@
         let NORMALIZED_PLAYLIST = null;
         let PENDING_PLAYLIST = null;
         let CHAT_HISTORY = [];
+        let CHAT_RECOMMENDED_TRACK_IDS = [];
+        let CHAT_LAST_RECOMMENDATION_IDS = [];
         let CHAT_REQUEST_IN_FLIGHT = false;
         let CHAT_LAST_MODEL = null;
         let CONFIRMED_TASTE_INSIGHTS = [];
         let PENDING_TASTE_INSIGHTS = [];
         let AUTO_CONFIRM_PREFERENCES = false;
         let LAST_RECOMMENDATION_DATA = null;
+        let LAST_GENERATED_TRACK_POOL = [];
         let DEMO_PROFILE = null;
         let WELCOME_REQUEST = 0;
         let WELCOME_SUMMARY_BEFORE_PLAYLIST = null;
@@ -200,6 +203,7 @@
             AUTO_CONFIRM_PREFERENCES = false;
             document.getElementById("autoConfirmPreferences").checked = false;
             LAST_RECOMMENDATION_DATA = null;
+            LAST_GENERATED_TRACK_POOL = [];
             CATALOG_ITEMS = CATALOG_ITEMS.filter(item => !item.tags.includes("playlist-seed") && !item.tags.includes("demo-profile-seed"));
             document.getElementById("listenerTasteSummary").value = "";
             document.getElementById("listenerExplicitPreferences").value = "";
@@ -334,6 +338,57 @@
                 toast.classList.add("opacity-0", "translate-y-2");
                 setTimeout(() => toast.remove(), 300);
             }, 4200);
+        }
+
+        function showTasteInsightToast(insight) {
+            const container = document.getElementById("toastContainer");
+            if (!container) return;
+            const toast = document.createElement("div");
+            toast.className = "flex items-start gap-3 p-3 rounded-lg border border-amber-700 bg-amber-950/95 text-amber-100 shadow-xl backdrop-blur text-xs pointer-events-auto";
+            toast.setAttribute("role", "status");
+            toast.setAttribute("aria-live", "polite");
+            const content = document.createElement("div");
+            content.className = "min-w-0 flex-1";
+            const title = document.createElement("strong");
+            title.className = "block mb-1 text-amber-200";
+            title.textContent = "New preference suggestion";
+            const text = document.createElement("span");
+            text.className = "block leading-relaxed";
+            text.textContent = insight;
+            content.appendChild(title);
+            content.appendChild(text);
+
+            const actions = document.createElement("div");
+            actions.className = "flex items-center gap-1";
+            const confirmButton = document.createElement("button");
+            confirmButton.type = "button";
+            confirmButton.className = "rounded p-1.5 text-emerald-300 hover:bg-emerald-900/70";
+            confirmButton.setAttribute("aria-label", "Confirm preference");
+            confirmButton.title = "Confirm preference";
+            confirmButton.innerHTML = '<i class="fa-solid fa-check" aria-hidden="true"></i>';
+            confirmButton.addEventListener("click", () => {
+                toast.remove();
+                const index = PENDING_TASTE_INSIGHTS.indexOf(insight);
+                if (index >= 0) confirmTasteInsight(index);
+            });
+            const dismissButton = document.createElement("button");
+            dismissButton.type = "button";
+            dismissButton.className = "rounded p-1.5 text-slate-300 hover:bg-red-900/70 hover:text-red-200";
+            dismissButton.setAttribute("aria-label", "Dismiss preference suggestion");
+            dismissButton.title = "Dismiss suggestion";
+            dismissButton.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+            dismissButton.addEventListener("click", () => {
+                toast.remove();
+                const index = PENDING_TASTE_INSIGHTS.indexOf(insight);
+                if (index >= 0) removePendingTasteInsight(index);
+            });
+            actions.appendChild(confirmButton);
+            actions.appendChild(dismissButton);
+            toast.appendChild(content);
+            toast.appendChild(actions);
+            container.appendChild(toast);
+            window.setTimeout(() => toast.remove(), 12000);
+            return toast;
         }
 
         function setupCharCounter() {
@@ -723,7 +778,10 @@
             PENDING_TASTE_INSIGHTS = [];
             DEMO_PROFILE = null;
             CHAT_HISTORY = [];
+            CHAT_RECOMMENDED_TRACK_IDS = [];
+            CHAT_LAST_RECOMMENDATION_IDS = [];
             LAST_RECOMMENDATION_DATA = null;
+            LAST_GENERATED_TRACK_POOL = [];
             document.getElementById("demoProfileDetails").classList.add("hidden");
             document.getElementById("clearDemoProfileBtn").classList.add("hidden");
             document.getElementById("demoProfileStatus").textContent = "No sample profile loaded.";
@@ -1464,6 +1522,7 @@ ${listenerContext ? `\nLISTENER TASTE CONTEXT:\n${listenerContext}` : ""}
                 showToast(`Could not read recommendation history: ${err.message}`, "error");
                 return;
             }
+            LAST_GENERATED_TRACK_POOL = [];
             resetYouTubeQueue();
             setLoading(true);
             setGenerationProgress(8, "Searching the catalog...", "Matching exact goal terms and exclusions");
@@ -1683,6 +1742,7 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
                     }
                 }
 
+                LAST_GENERATED_TRACK_POOL = candidates.map(candidate => candidate.item);
                 const filled = totalMs >= targetMs;
                 const note = [
                     `Catalog candidates: ${stats.proposed} retrieved, ${stats.verified} with usable details and duration, ${stats.excluded} excluded or duplicate among returned tracks. Explicit exclusions are text-matched against available metadata during catalog search.`,
@@ -2095,7 +2155,7 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             }
         }
 
-        function renderResults(data, requestedBudget, partial = false, sampleArtist = null) {
+        function renderResults(data, requestedBudget, partial = false, sampleArtist = null, preservedQueueIds = []) {
             document.getElementById("emptyState").classList.add("hidden");
             document.getElementById("outputContent").classList.remove("hidden");
 
@@ -2144,7 +2204,10 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             let containsExcludedItem = false;
             const recommendations = filterExcludedRecommendations(
                 normalizeRecommendations(data.recommendations),
-                getRecommendationExclusions(getPreviouslyRecommendedIds(), sampleArtist)
+                getRecommendationExclusions(
+                    getPreviouslyRecommendedIds().filter(id => !preservedQueueIds.includes(String(id))),
+                    sampleArtist
+                )
             );
             YOUTUBE_PREVIEW_QUEUE = recommendations.map(rec => CATALOG_ITEMS.find(item => item.id === rec.content_id));
             YOUTUBE_QUEUE_BUILDING = partial;
@@ -2423,6 +2486,8 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
 
         function clearChatHistory() {
             CHAT_HISTORY = [];
+            CHAT_RECOMMENDED_TRACK_IDS = [];
+            CHAT_LAST_RECOMMENDATION_IDS = [];
             const container = document.getElementById("chatMessagesContainer");
             if (container) {
                 container.innerHTML = `
@@ -2459,7 +2524,7 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
                 try {
                     nested = JSON.parse(unwrapped);
                 } catch {
-                    const match = /"reply"\s*:\s*"([\s\S]*?)"\s*(?=,\s*"(?:extracted_taste_insights|suggested_recommender_action)"\s*:|}\s*$)/.exec(unwrapped);
+                    const match = /"reply"\s*:\s*"([\s\S]*?)"\s*(?=,\s*"(?:extracted_taste_insights|recommended_track_ids|suggested_queue_additions|suggested_recommender_action)"\s*:|}\s*$)/.exec(unwrapped);
                     if (!match) throw new Error("The AI returned malformed chat JSON.");
                     try {
                         const escapedReply = match[1].replace(/\\[\s\S]|["\r\n\t]/g, character =>
@@ -2525,7 +2590,185 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             return { reply: `The loaded **sample profile** lists **${safeArtist}** as its top artist. It's synthetic, so it doesn't tell me your real favorite artist.` };
         }
 
-        function appendMessageToFeed(role, text, actionCard = null) {
+        function normalizeChatQueueAdditions(suggestions, queueContext = {}) {
+            if (!Array.isArray(suggestions)) return [];
+            const excludedIds = new Set((queueContext.excludedTrackIds || []).map(String));
+            const eligibleIds = Array.isArray(queueContext.eligibleTrackIds)
+                ? new Set(queueContext.eligibleTrackIds.map(String))
+                : null;
+            const queuedTracks = [
+                ...(LAST_RECOMMENDATION_DATA?.recommendations || []),
+                ...YOUTUBE_PREVIEW_QUEUE
+            ];
+            const queuedIds = new Set(queuedTracks.map(track => String(track.id ?? track.content_id)));
+            const queuedIdentities = new Set(queuedTracks.map(track => {
+                const id = String(track.id ?? track.content_id);
+                return trackIdentityKey(CATALOG_ITEMS.find(item => item.id === id));
+            }).filter(Boolean));
+            const seenIds = new Set();
+            const seenIdentities = new Set();
+            const candidates = suggestions.slice(0, 5).flatMap(suggestion => {
+                if (!suggestion || typeof suggestion.content_id !== "string") return [];
+                const item = CATALOG_ITEMS.find(track => track.id === suggestion.content_id);
+                const identity = trackIdentityKey(item);
+                if (!item || excludedIds.has(item.id) || (eligibleIds && !eligibleIds.has(item.id)) ||
+                    queuedIds.has(item.id) || seenIds.has(item.id) ||
+                    (identity && (queuedIdentities.has(identity) || seenIdentities.has(identity)))) return [];
+                seenIds.add(item.id);
+                if (identity) seenIdentities.add(identity);
+                return [{
+                    content_id: item.id,
+                    title: item.title,
+                    artist: item.artist,
+                    reason: typeof suggestion.reason === "string" ? suggestion.reason.slice(0, 200) : ""
+                }];
+            });
+            const candidateIds = new Set(candidates.map(track => track.content_id));
+            const explicitlyAllowedPriorIds = new Set(
+                (queueContext.allowPreviouslyRecommendedTrackIds || []).map(String)
+            );
+            const priorIds = getPreviouslyRecommendedIds()
+                .filter(id => !candidateIds.has(String(id)) && !explicitlyAllowedPriorIds.has(String(id)));
+            const exclusions = getRecommendationExclusions(priorIds);
+            const allowedIds = new Set(filterExcludedRecommendations(
+                candidates.map(track => ({ content_id: track.content_id })),
+                exclusions
+            ).map(track => track.content_id));
+            return candidates.filter(track => allowedIds.has(track.content_id));
+        }
+
+        function getChatRecommendationHistory() {
+            return CHAT_RECOMMENDED_TRACK_IDS.flatMap(id => {
+                const item = CATALOG_ITEMS.find(track => track.id === id);
+                return item ? [{ content_id: id, title: item.title, artist: item.artist }] : [];
+            });
+        }
+
+        function rememberChatRecommendedTracks(ids) {
+            if (!Array.isArray(ids)) return;
+            const existing = getChatRecommendationHistory();
+            const seenIds = new Set(CHAT_RECOMMENDED_TRACK_IDS);
+            const seenIdentities = new Set(existing.map(trackIdentityKey).filter(Boolean));
+            ids.forEach(id => {
+                if (typeof id !== "string" || seenIds.has(id)) return;
+                const item = CATALOG_ITEMS.find(track => track.id === id);
+                if (!item) return;
+                const identity = trackIdentityKey(item);
+                if (identity && seenIdentities.has(identity)) return;
+                CHAT_RECOMMENDED_TRACK_IDS.push(id);
+                seenIds.add(id);
+                if (identity) seenIdentities.add(identity);
+            });
+            if (CHAT_RECOMMENDED_TRACK_IDS.length > 40) {
+                CHAT_RECOMMENDED_TRACK_IDS = CHAT_RECOMMENDED_TRACK_IDS.slice(-40);
+            }
+        }
+
+        function getChatResponseTrackIds(response) {
+            const ids = [
+                ...(Array.isArray(response.recommended_track_ids) ? response.recommended_track_ids : []),
+                ...(Array.isArray(response.suggested_queue_additions)
+                    ? response.suggested_queue_additions.map(track => track?.content_id)
+                    : []),
+                ...(response.reply.match(/\bdb:[A-Za-z0-9_-]+\b/g) || [])
+            ];
+            return [...new Set(ids.filter(id =>
+                typeof id === "string" && CATALOG_ITEMS.some(track => track.id === id)
+            ))];
+        }
+
+        function isChatAddPreviousRecommendationsRequest(text) {
+            return /\b(?:add|put|queue|enqueue)\b/i.test(text) &&
+                /\b(?:them|those|these|all|both|it|ones?|tracks?|songs?|recommendations?)\b/i.test(text);
+        }
+
+        function isChatSimilarSongRequest(text) {
+            return /\b(?:similar(?:\s+to)?|sounds?\s+like|in the style of|inspired by|related to|more like)\b/i.test(text) ||
+                /\b(?:songs?|tracks?|music)\b.{0,50}\b(?:like|similar)\b/i.test(text);
+        }
+
+        function isChatRepetitionFeedback(text) {
+            return /\b(?:same|repetitive|repeating)\b.{0,80}\b(?:things?|songs?|tracks?|recommendations?|answers?|suggestions?)\b|\b(?:you keep repeating|you are repeating|you're repeating|not listening to me|not hearing me)\b/i.test(text);
+        }
+
+        function getChatGeneratedCandidateContext(userText, currentQueueSnapshot, activeTrack = null, useActiveTrackAsReference = false) {
+            const messageKey = normalizeSongKey(userText);
+            const queueIds = new Set();
+            const queueIdentities = new Set();
+            (currentQueueSnapshot || []).forEach(track => {
+                const id = track.id ?? track.content_id;
+                if (id !== undefined && id !== null) queueIds.add(String(id));
+                const identity = trackIdentityKey(track);
+                if (identity) queueIdentities.add(identity);
+            });
+            YOUTUBE_PREVIEW_QUEUE.forEach(track => {
+                if (!track) return;
+                queueIds.add(String(track.id));
+                const identity = trackIdentityKey(track);
+                if (identity) queueIdentities.add(identity);
+            });
+
+            function titleWasNamed(track) {
+                const title = trackTitleKey(track);
+                if (!title) return false;
+                const paddedMessage = ` ${messageKey} `;
+                if (!paddedMessage.includes(` ${title} `)) return false;
+                if (title.length >= 5) return true;
+                const artist = normalizeSongKey(track.artist);
+                return artist.length >= 3 && paddedMessage.includes(` ${artist} `);
+            }
+
+            const references = CATALOG_ITEMS.filter(titleWasNamed).slice(0, 10);
+            const refersToCurrentPlayback = /\b(?:this|that)\s+(?:song|track|one)\b|\b(?:currently playing|playing right now|on now|i have on|i'm listening to|im listening to)\b/i.test(userText);
+            if (useActiveTrackAsReference && activeTrack && refersToCurrentPlayback && !references.length) {
+                const activeCatalogTrack = CATALOG_ITEMS.find(track => String(track.id) === String(activeTrack.id)) ||
+                    CATALOG_ITEMS.find(track =>
+                        trackTitleKey(track) === trackTitleKey(activeTrack) &&
+                        normalizeSongKey(track.artist) === normalizeSongKey(activeTrack.artist)
+                    );
+                if (activeCatalogTrack) references.push(activeCatalogTrack);
+            }
+            const referenceIds = new Set(references.map(track => String(track.id ?? track.content_id)));
+            const referenceTitles = new Set(references.map(trackTitleKey).filter(Boolean));
+            const referenceIdentities = new Set(references.map(trackIdentityKey).filter(Boolean));
+            const previousTracks = getChatRecommendationHistory();
+            const previousIds = new Set(previousTracks.map(track => track.content_id));
+            const previousIdentities = new Set(previousTracks.map(trackIdentityKey).filter(Boolean));
+            const pool = [];
+            const seenIds = new Set();
+            const seenIdentities = new Set();
+            LAST_GENERATED_TRACK_POOL.forEach(track => {
+                if (!track || !track.id) return;
+                const id = String(track.id);
+                const title = trackTitleKey(track);
+                const identity = trackIdentityKey(track);
+                if (
+                    queueIds.has(id) || queueIdentities.has(identity) ||
+                    previousIds.has(id) || previousIdentities.has(identity) ||
+                    referenceIds.has(id) || referenceTitles.has(title) || referenceIdentities.has(identity) ||
+                    seenIds.has(id) || (identity && seenIdentities.has(identity))
+                ) return;
+                seenIds.add(id);
+                if (identity) seenIdentities.add(identity);
+                pool.push({
+                    id,
+                    title: track.title,
+                    artist: track.artist,
+                    duration: track.duration,
+                    tags: Array.isArray(track.tags) ? track.tags.slice(0, 8) : []
+                });
+            });
+            return {
+                references: references.map(track => ({
+                    content_id: String(track.id ?? track.content_id),
+                    title: track.title,
+                    artist: track.artist
+                })),
+                pool: pool.slice(0, 60)
+            };
+        }
+
+        function appendMessageToFeed(role, text, actionCard = null, queueSuggestions = [], queueContext = {}) {
             const container = document.getElementById("chatMessagesContainer");
             if (!container) return;
 
@@ -2563,12 +2806,28 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
                     </div>
                 `;
             }
+            const queueAdditions = role === "assistant"
+                ? normalizeChatQueueAdditions(queueSuggestions, queueContext)
+                : [];
+            const queueActionHtml = queueAdditions.length ? `
+                <div class="mt-3 p-3 bg-blue-950/40 border border-blue-700/60 rounded-xl space-y-2">
+                    <p class="text-[11px] font-semibold text-blue-200">Suggested queue additions</p>
+                    <ul class="space-y-1 text-[11px] text-slate-200">
+                        ${queueAdditions.map(track => `<li>${escapeHtml(track.title)} — ${escapeHtml(track.artist)}${track.reason ? ` <span class="text-slate-400">(${escapeHtml(track.reason)})</span>` : ""}</li>`).join("")}
+                    </ul>
+                    <button data-queue-additions
+                        class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold py-1.5 px-2.5 rounded-lg text-[11px] transition">
+                        Add ${queueAdditions.length} ${queueAdditions.length === 1 ? "track" : "tracks"} to queue
+                    </button>
+                </div>
+            ` : "";
 
             msgDiv.innerHTML = `
                 ${avatar}
                 <div class="${isUser ? 'bg-blue-600 text-white rounded-2xl rounded-tr-none' : 'bg-slate-900/90 border border-slate-700/80 rounded-2xl rounded-tl-none text-slate-200'} p-3.5 text-xs max-w-xl shadow-sm space-y-1 leading-relaxed">
                     <div class="${isUser ? '' : 'chat-markdown'}">${isUser ? `<p class="whitespace-pre-wrap">${escapeHtml(text)}</p>` : renderChatMarkdown(text)}</div>
                     ${actionHtml}
+                    ${queueActionHtml}
                 </div>
             `;
 
@@ -2580,6 +2839,14 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
                         Number(button.dataset.budget),
                         encodeURIComponent(button.dataset.exclusions),
                         button.dataset.autoGenerate === "true"
+                    );
+                });
+            });
+            msgDiv.querySelectorAll("button[data-queue-additions]").forEach(button => {
+                button.addEventListener("click", () => {
+                    addChatRecommendationsToQueue(
+                        queueAdditions.map(track => track.content_id),
+                        queueContext
                     );
                 });
             });
@@ -2609,12 +2876,57 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             const listenerTasteSummary = document.getElementById("listenerTasteSummary")?.value.trim() || "None";
             const listenerPreferences = document.getElementById("listenerExplicitPreferences")?.value.trim() || "None";
             const currentQueueSnapshot = LAST_RECOMMENDATION_DATA?.recommendations || [];
+            const activeTrackIndex = YOUTUBE_PREVIEW_QUEUE.findIndex((item, index) => item && youtubeTrackId(item, index) === YOUTUBE_ACTIVE_TRACK_ID);
+            const activeTrack = activeTrackIndex >= 0 ? YOUTUBE_PREVIEW_QUEUE[activeTrackIndex] : null;
+            const previousUserMessage = [...CHAT_HISTORY].reverse().find(message => message.role === "user")?.text || "";
+            const previousSimilarityRequest = isChatSimilarSongRequest(previousUserMessage) ? previousUserMessage : "";
+            const similarityReferenceText = isChatSimilarSongRequest(userText)
+                ? userText
+                : isChatRepetitionFeedback(userText) ? previousSimilarityRequest : "";
+            const similarRequest = Boolean(similarityReferenceText);
+            const previousChatRecommendationIds = CHAT_LAST_RECOMMENDATION_IDS.slice();
+            const addPreviousRecommendations = isChatAddPreviousRecommendationsRequest(userText) &&
+                previousChatRecommendationIds.length > 0;
+            const generatedCandidateContext = getChatGeneratedCandidateContext(
+                similarityReferenceText || userText,
+                currentQueueSnapshot,
+                activeTrack,
+                similarRequest
+            );
+            const queueContext = addPreviousRecommendations
+                ? {
+                    eligibleTrackIds: previousChatRecommendationIds.slice(0, 5),
+                    allowPreviouslyRecommendedTrackIds: previousChatRecommendationIds.slice(0, 5)
+                }
+                : similarRequest
+                    ? {
+                        excludedTrackIds: generatedCandidateContext.references.map(track => track.content_id),
+                        eligibleTrackIds: generatedCandidateContext.pool.map(track => track.id)
+                    }
+                    : {};
+            const previousQueueSuggestions = addPreviousRecommendations
+                ? normalizeChatQueueAdditions(
+                    previousChatRecommendationIds.slice(0, 5).map(content_id => ({ content_id })),
+                    queueContext
+                )
+                : [];
             const playlistCount = PLAYLIST_ITEMS.length;
             const demoTasteContext = getDemoTasteContext();
             const demoCatalogContext = getDemoCatalogContext();
+            const playbackState = JSON.stringify(activeTrack
+                ? { status: "playing", title: activeTrack.title, artist: activeTrack.artist, duration: activeTrack.duration }
+                : { status: "stopped" });
 
+            const chatRecommendationHistory = getChatRecommendationHistory();
+            const mostRecentRecommendations = previousChatRecommendationIds.flatMap(id => {
+                const item = CATALOG_ITEMS.find(track => track.id === id);
+                return item ? [{ content_id: id, title: item.title, artist: item.artist }] : [];
+            });
             const systemInstruction = `You are the Goal Mode AI Taste Concierge.
 Your purpose is to have an intelligent, musical dialogue with the listener about their audio taste, previous queue recommendations, and listening goals.
+You can discuss songs and make recommendations in chat. Whenever you recommend tracks, include their exact catalog IDs in "recommended_track_ids"; the UI will offer those tracks in an add-to-queue confirmation card. You cannot change the queue without the listener's confirmation. When asked to add recommendations beyond the ones you just recommended, use "suggested_queue_additions" for up to five exact catalog tracks, using only content IDs from supplied catalog results. Never claim tracks have been added until the listener clicks the add-to-queue button. If the listener asks to add recommendations from the immediately preceding assistant turn, offer those exact items from MOST RECENT CHAT RECOMMENDATIONS even though they are in chat history. If no suitable catalog tracks are available, return an empty array and explain that no verified items can be offered.
+Avoid recommending songs listed in CHAT RECOMMENDATION HISTORY or already in the active queue unless the listener asks about or asks to add them. For every song you recommend, include its exact catalog ID in "recommended_track_ids".
+For requests for songs similar to a named track, recommend only from GENERATED CANDIDATE POOL. Do not recommend the named reference track or any ACTIVE QUEUE ITEMS track. If the pool has no eligible tracks, say so instead of repeating the reference.
 
 CURRENT RECOMMENDER & SESSION CONTEXT:
 - Active Goal: "${currentGoal}"
@@ -2625,6 +2937,7 @@ CURRENT RECOMMENDER & SESSION CONTEXT:
 - Listener-Provided Preferences: "${listenerPreferences}"
 - Loaded demo-profile taste signals (synthetic sample, not the listener's account): ${demoTasteContext}
 - Profile-matched catalog examples (use only when relevant): ${demoCatalogContext}
+- CURRENT PLAYBACK STATE (authoritative; takes precedence over queue order): ${playbackState}
 - Current Active Queue Recommendations: ${JSON.stringify(currentQueueSnapshot.map(t => ({ title: t.title, artist: t.artist, duration: t.duration, reason: t.reason })))}
 - Treat the active queue above as authoritative context. An empty database search does not mean the queue is empty; use the actual queue items to answer questions about these recommendations.
 - Listener-Confirmed Chat Preferences: ${JSON.stringify(CONFIRMED_TASTE_INSIGHTS)}
@@ -2632,26 +2945,48 @@ CURRENT RECOMMENDER & SESSION CONTEXT:
 MANDATORY RULES:
 1. Be musically knowledgeable, conversational, concise, and helpful. Use Markdown in the reply when it improves readability.
 2. Base claims about the listener only on the supplied profile, confirmed preferences, and conversation. The sample profile's top artist is a synthetic profile field, not evidence about the listener's real favorite artist or their listening history. If no sample is loaded and no artist is explicitly stated, say you do not know. Never infer a top artist from catalog search results or queue tracks. Do not invent songs, queue contents, emotional reactions, or audio characteristics. Correct earlier unsupported claims when asked.
-3. If the user asks about specific tracks in their queue, reference only the actual titles, artists, durations, and curation reasons in the active queue. If the queue is empty, say so. Catalog matches and profile reference tracks are not queue items or listening history.
-4. SUGGEST TASTE INSIGHTS: Only suggest preferences that the listener explicitly shares, such as a like, dislike, favorite artist, subgenre preference, or track critique. Do not turn sample data, model guesses, or questions into preferences. The listener must confirm each suggestion before it affects recommendations or is saved.
-5. SUGGEST REFINED GOALS: If the listener asks for adjustments or if their feedback warrants a modified Goal Mode prompt, provide a "suggested_recommender_action" with a concrete "goal", "budget" (number), and "exclusions" string. Otherwise set it to null.
-6. Answer the latest message directly. Correct information may be repeated when answering a follow-up.
+3. If asked what is currently playing, answer from CURRENT PLAYBACK STATE only. It is the song playing now, not the first or next song in the queue. If its status is "stopped", say nothing is currently playing. This state overrides queue order and any earlier assistant answer.
+4. If the user asks about specific tracks in their queue, reference only the actual titles, artists, durations, and curation reasons in the active queue. If the queue is empty, say so. Catalog matches and profile reference tracks are not queue items or listening history.
+5. SUGGEST QUEUE ADDITIONS: Only offer tracks present in supplied catalog results that are not already in the queue or CHAT RECOMMENDATION HISTORY. For similar-song requests, additions must also be from GENERATED CANDIDATE POOL and cannot include a named reference track. Use each exact UI content_id in the form db:<catalog_track_id>, never invent an ID. Return an empty array unless the listener asks for recommendations to be added to the queue. The listener must click the displayed button before tracks are added.
+6. SUGGEST TASTE INSIGHTS: Only suggest preferences that the listener explicitly shares, such as a like, dislike, favorite artist, subgenre preference, or track critique. Do not turn sample data, model guesses, or questions into preferences. The listener must confirm each suggestion before it affects recommendations or is saved.
+7. SUGGEST REFINED GOALS: If the listener asks for adjustments or if their feedback warrants a modified Goal Mode prompt, provide a "suggested_recommender_action" with a concrete "goal", "budget" (number), and "exclusions" string. Otherwise set it to null.
+8. Answer only the latest message directly. Do not restate unrelated earlier answers or playback details unless asked. If the listener says you repeated yourself or ignored a correction, acknowledge that briefly and do not repeat the same titles or explanations.
 
 Return valid JSON strictly matching this schema:
 {
   "reply": "Your conversational response to the listener...",
   "extracted_taste_insights": ["Array of discovered taste or critique notes to remember, or empty array"],
+  "recommended_track_ids": ["Exact catalog IDs of tracks recommended in this reply"],
+  "suggested_queue_additions": [
+    { "content_id": "db:<catalog_track_id>", "reason": "brief reason" }
+  ],
   "suggested_recommender_action": {
     "goal": "Refined goal description to load into Goal Mode",
     "budget": 30,
     "exclusions": "comma, separated, exclusions"
-  } | null
+  } | null,
+  "consult_gemma": false
 }`;
 
             const recentHistory = CHAT_HISTORY.slice(-6).map(h => `${h.role === 'user' ? 'Listener' : 'Concierge'}: ${h.text}`).join("\n");
             const chatPrompt = `
+CURRENT PLAYBACK STATE (authoritative; overrides queue order and earlier assistant answers):
+${playbackState}
+
 CONVERSATION HISTORY:
 ${recentHistory || "No previous messages."}
+
+CHAT RECOMMENDATION HISTORY (avoid repeating unless the listener asks):
+${JSON.stringify(chatRecommendationHistory)}
+
+MOST RECENT CHAT RECOMMENDATIONS (use these exact catalog IDs when the listener asks to add them):
+${JSON.stringify(mostRecentRecommendations)}
+
+SIMILARITY REFERENCE TRACKS (never recommend these):
+${JSON.stringify(generatedCandidateContext.references)}
+
+GENERATED CANDIDATE POOL (eligible tracks for similarity recommendations; queue and reference tracks excluded):
+${JSON.stringify(generatedCandidateContext.pool)}
 
 ACTIVE QUEUE ITEMS (authoritative; answer queue questions from these exact items):
 ${JSON.stringify(currentQueueSnapshot.map(t => ({
@@ -2669,17 +3004,54 @@ NEW LISTENER MESSAGE:
 `;
 
             try {
-                const response = answerTopArtistQuestion(userText) || await requestChatResponse(systemInstruction, chatPrompt);
+                const response = addPreviousRecommendations
+                    ? {
+                        reply: previousQueueSuggestions.length
+                            ? "Here are the tracks I just recommended. Review the list below and select the add-to-queue button to confirm."
+                            : "Those recommendations are already in your queue or are no longer available.",
+                        extracted_taste_insights: [],
+                        recommended_track_ids: [],
+                        suggested_queue_additions: [],
+                        suggested_recommender_action: null
+                    }
+                    : answerTopArtistQuestion(userText) || await requestChatResponse(systemInstruction, chatPrompt);
                 
                 CHAT_HISTORY.push({ role: "user", text: userText });
                 CHAT_HISTORY.push({ role: "assistant", text: response.reply });
+                const responseTrackIds = getChatResponseTrackIds(response);
+                const eligibleRecommendedIds = similarRequest
+                    ? new Set(generatedCandidateContext.pool.map(track => track.id))
+                    : null;
+                const allowedResponseTrackIds = responseTrackIds.filter(id =>
+                    !eligibleRecommendedIds || eligibleRecommendedIds.has(id)
+                );
+                if (allowedResponseTrackIds.length) {
+                    CHAT_LAST_RECOMMENDATION_IDS = allowedResponseTrackIds.slice(0, 5);
+                }
+                rememberChatRecommendedTracks(allowedResponseTrackIds);
 
+                const queueSuggestions = addPreviousRecommendations
+                    ? previousQueueSuggestions.map(track => ({
+                        content_id: track.content_id,
+                        reason: "Previously recommended; selected at your request."
+                    }))
+                    : [
+                        ...(Array.isArray(response.suggested_queue_additions)
+                            ? response.suggested_queue_additions
+                            : []),
+                        ...responseTrackIds.map(content_id => ({
+                            content_id,
+                            reason: "Recommended in this reply."
+                        }))
+                    ];
                 let addedSuggestions = 0;
+                const newlyDiscoveredPreferences = [];
                 if (Array.isArray(response.extracted_taste_insights) && response.extracted_taste_insights.length > 0) {
                     response.extracted_taste_insights.forEach(insight => {
                         const clean = typeof insight === "string" ? insight.trim() : "";
                         if (clean && !CONFIRMED_TASTE_INSIGHTS.includes(clean) && !PENDING_TASTE_INSIGHTS.includes(clean)) {
                             (AUTO_CONFIRM_PREFERENCES ? CONFIRMED_TASTE_INSIGHTS : PENDING_TASTE_INSIGHTS).push(clean);
+                            if (!AUTO_CONFIRM_PREFERENCES) newlyDiscoveredPreferences.push(clean);
                             addedSuggestions += 1;
                         }
                     });
@@ -2690,12 +3062,18 @@ NEW LISTENER MESSAGE:
                             document.getElementById("profileSaveStatus").textContent = "Unsaved preference changes";
                             showToast(`${addedSuggestions} preference(s) auto-confirmed. Save your listener profile to retain them for this session.`, "info");
                         } else {
-                            showToast(`${addedSuggestions} preference suggestion(s) added for your review. Confirm any you want to use.`, "info");
+                            newlyDiscoveredPreferences.forEach(showTasteInsightToast);
                         }
                     }
                 }
 
-                appendMessageToFeed("assistant", response.reply, response.suggested_recommender_action);
+                appendMessageToFeed(
+                    "assistant",
+                    response.reply,
+                    response.suggested_recommender_action,
+                    queueSuggestions,
+                    queueContext
+                );
 
             } catch (err) {
                 console.error("Chat error:", err);
@@ -2709,6 +3087,37 @@ NEW LISTENER MESSAGE:
                     sendBtn.classList.remove("opacity-50", "cursor-not-allowed");
                 }
             }
+        }
+
+        function addChatRecommendationsToQueue(contentIds, queueContext = {}) {
+            const currentRecommendations = (LAST_RECOMMENDATION_DATA?.recommendations || []).flatMap(track => {
+                const id = track.id ?? track.content_id;
+                return typeof id === "string" ? [{ content_id: id, reason: track.reason || "" }] : [];
+            });
+            const additions = normalizeChatQueueAdditions(
+                contentIds.map(id => ({ content_id: id })),
+                queueContext
+            ).map(track => ({ content_id: track.content_id, reason: "Added from chat recommendations." }));
+            if (!additions.length) {
+                showToast("Those suggested tracks are already queued or are no longer available.", "info");
+                return;
+            }
+
+            const goalInput = document.getElementById("goalTextInput");
+            const budgetInput = document.getElementById("budgetInput");
+            const existingIds = currentRecommendations.map(track => track.content_id);
+            const data = {
+                status: "ok",
+                normalized_goal: LAST_RECOMMENDATION_DATA?.normalized_goal || goalInput?.value.trim() || "Chat recommendations",
+                preferred_topics: LAST_RECOMMENDATION_DATA?.preferred_topics || [],
+                excluded_topics: LAST_RECOMMENDATION_DATA?.excluded_topics || [],
+                ai_comment: LAST_RECOMMENDATION_DATA?.ai_comment || "Tracks selected from chat recommendations.",
+                recommendations: [...currentRecommendations, ...additions]
+            };
+            const budget = Number(LAST_RECOMMENDATION_DATA?.budget_minutes || budgetInput?.value) || 30;
+            renderResults(data, budget, false, null, [...existingIds, ...additions.map(track => track.content_id)]);
+            switchTab("prototype");
+            showToast(`Added ${additions.length} ${additions.length === 1 ? "track" : "tracks"} to your queue.`, "success");
         }
 
         function applyChatSuggestionToRecommender(encodedGoal, budget, encodedExclusions, autoGenerate = false) {

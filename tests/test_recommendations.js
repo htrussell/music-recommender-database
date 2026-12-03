@@ -155,6 +155,35 @@ test("auto-confirm applies only new suggestions and typing clears after the resp
     assert.equal(result.stored, "1");
 });
 
+test("new chat preferences open actionable review popups", async () => {
+    const app = loadApp();
+    const result = await vm.runInContext(`(async () => {
+        const popups = [];
+        showTasteInsightToast = insight => popups.push(insight);
+        appendMessageToFeed = () => {};
+        requestChatResponse = async () => ({
+            reply: "Got it.",
+            extracted_taste_insights: ["Likes mellow jazz"]
+        });
+        document.getElementById("chatTextInput").value = "I like mellow jazz.";
+        await sendChatMessage();
+        return { popups, pending: PENDING_TASTE_INSIGHTS, confirmed: CONFIRMED_TASTE_INSIGHTS };
+    })()`, app);
+
+    assert.deepEqual(Array.from(result.popups), ["Likes mellow jazz"]);
+    assert.deepEqual(Array.from(result.pending), ["Likes mellow jazz"]);
+    assert.equal(result.confirmed.length, 0);
+});
+
+test("preferences appear before session details in the chat sidebar", () => {
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    const preferencesPosition = html.indexOf("<!-- Conversational Preference Review -->");
+    const sessionPosition = html.indexOf("<!-- Context Card -->");
+
+    assert.ok(preferencesPosition >= 0);
+    assert.ok(sessionPosition > preferencesPosition);
+});
+
 test("chat model label uses the model that actually produced the reply", async () => {
     const app = loadApp();
     const label = await vm.runInContext(`(async () => {
@@ -549,23 +578,104 @@ test("chat unwraps a JSON response without losing its suggestions", () => {
         reply: '\\x60\\x60\\x60json\\n' + JSON.stringify({
             reply: '**A great pick.**',
             extracted_taste_insights: ['Likes indie'],
+            suggested_queue_additions: [{ content_id: 'db:4', reason: 'Matches the request.' }],
             suggested_recommender_action: { goal: 'Indie', budget: 30, exclusions: '' }
         }) + '\\n\\x60\\x60\\x60',
         extracted_taste_insights: [],
+        suggested_queue_additions: [],
         suggested_recommender_action: null
     })`, app);
     assert.equal(result.reply, "**A great pick.**");
     assert.equal(result.extracted_taste_insights[0], "Likes indie");
+    assert.equal(result.suggested_queue_additions[0].content_id, "db:4");
     assert.equal(result.suggested_recommender_action.goal, "Indie");
     assert.equal(vm.runInContext('normalizeChatResponse({ reply: "A plain reply." }).reply', app), "A plain reply.");
+});
+
+test("chat queue additions only include catalog tracks and append after confirmation", () => {
+    const app = loadApp();
+    const result = vm.runInContext(`(() => {
+        CATALOG_ITEMS = [
+            { id: "db:1", title: "Queued", artist: "Artist A", duration: 3, tags: [] },
+            { id: "db:2", title: "Suggested", artist: "Artist B", duration: 4, tags: [] }
+        ];
+        LAST_RECOMMENDATION_DATA = {
+            normalized_goal: "Focus", budget_minutes: 25,
+            recommendations: [{ id: "db:1", title: "Queued", artist: "Artist A", reason: "Original pick." }]
+        };
+        const suggestions = normalizeChatQueueAdditions([
+            { content_id: "db:1", reason: "Already queued." },
+            { content_id: "db:2", reason: "Fits the mood." },
+            { content_id: "db:missing", reason: "Unknown catalog item." }
+        ]);
+        let queueClick;
+        const queueButton = { addEventListener: (event, handler) => { queueClick = handler; } };
+        const message = {
+            querySelectorAll: selector => selector === "button[data-queue-additions]" ? [queueButton] : []
+        };
+        document.createElement = () => message;
+        document.getElementById("chatMessagesContainer").appendChild = () => {};
+        renderChatMarkdown = text => text;
+        appendMessageToFeed("assistant", "Here are a few picks.", null, suggestions);
+        let render;
+        renderResults = (data, budget, partial, sampleArtist, preservedQueueIds) => {
+            render = { data, budget, partial, sampleArtist, preservedQueueIds };
+        };
+        switchTab = () => {};
+        showToast = () => {};
+        queueClick();
+        return { suggestions, messageHtml: message.innerHTML, render };
+    })()`, app);
+    assert.deepEqual(Array.from(result.suggestions, item => item.content_id), ["db:2"]);
+    assert.match(result.messageHtml, /Add 1 track to queue/);
+    assert.match(result.messageHtml, /Suggested — Artist B/);
+    assert.deepEqual(Array.from(result.render.data.recommendations, item => item.content_id), ["db:1", "db:2"]);
+    assert.equal(result.render.budget, 25);
+    assert.deepEqual(Array.from(result.render.preservedQueueIds), ["db:1", "db:2"]);
+});
+
+test("chat recommendations immediately include verified tracks in the add confirmation card", async () => {
+    const app = loadApp();
+    const result = await vm.runInContext(`(async () => {
+        CATALOG_ITEMS = [
+            { id: "db:first", title: "First Pick", artist: "Artist A", duration: 3, tags: [] },
+            { id: "db:second", title: "Second Pick", artist: "Artist B", duration: 4, tags: [] }
+        ];
+        let assistantMessage;
+        appendMessageToFeed = (...args) => {
+            if (args[0] === "assistant") assistantMessage = args;
+        };
+        requestChatResponse = async () => ({
+            reply: "Try these two tracks.",
+            recommended_track_ids: ["db:first", "db:second"],
+            suggested_queue_additions: []
+        });
+        document.getElementById("chatTextInput").value = "Recommend a couple of songs.";
+        await sendChatMessage();
+        return {
+            suggestions: assistantMessage[3],
+            queueContext: assistantMessage[4],
+            normalized: normalizeChatQueueAdditions(assistantMessage[3], assistantMessage[4])
+        };
+    })()`, app);
+
+    assert.deepEqual(
+        Array.from(result.suggestions, track => track.content_id),
+        ["db:first", "db:second"]
+    );
+    assert.deepEqual(
+        Array.from(result.normalized, track => track.content_id),
+        ["db:first", "db:second"]
+    );
 });
 
 test("chat recovers a malformed reply with unescaped quotes and preserves metadata", () => {
     const app = loadApp();
     const result = vm.runInContext(`normalizeChatResponse({
-        reply: '{"reply": "Try "I Love You So".", "extracted_taste_insights": ["Likes indie"], "suggested_recommender_action": {"goal":"Focus", "budget":30}}'
+        reply: '{"reply": "Try "I Love You So".", "recommended_track_ids": ["db:7"], "extracted_taste_insights": ["Likes indie"], "suggested_recommender_action": {"goal":"Focus", "budget":30}}'
     })`, app);
     assert.equal(result.reply, 'Try "I Love You So".');
+    assert.equal(result.recommended_track_ids[0], "db:7");
     assert.equal(result.extracted_taste_insights[0], "Likes indie");
     assert.equal(result.suggested_recommender_action.goal, "Focus");
 });
@@ -623,6 +733,216 @@ test("chat keeps answering follow-ups even when a correct answer repeats", async
     assert.match(result.prompts[1], /Top artist: Example Artist/);
     assert.match(result.prompts[1], /CONVERSATION HISTORY:[\s\S]*Tell me about my taste/);
     assert.match(result.instructions[0], /not evidence about the listener's real favorite artist/);
+    assert.match(result.instructions[0], /suggested_queue_additions/);
+    assert.match(result.instructions[0], /Never claim tracks have been added until the listener clicks the add-to-queue button/);
+    assert.match(result.instructions[0], /"consult_gemma": false/);
+});
+
+test("chat recommendation history is supplied to later turns to avoid repeats", async () => {
+    const app = loadApp();
+    const result = await vm.runInContext(`(async () => {
+        CATALOG_ITEMS = [{ id: "db:1", title: "First Pick", artist: "Example Artist" }];
+        const prompts = [];
+        appendMessageToFeed = () => {};
+        requestChatResponse = async (instruction, prompt) => {
+            prompts.push(prompt);
+            return { reply: "Try First Pick.", recommended_track_ids: ["db:1"] };
+        };
+        document.getElementById("chatTextInput").value = "Recommend a song.";
+        await sendChatMessage();
+        document.getElementById("chatTextInput").value = "Recommend something else.";
+        await sendChatMessage();
+        return { prompts, ids: CHAT_RECOMMENDED_TRACK_IDS };
+    })()`, app);
+
+    assert.deepEqual(Array.from(result.ids), ["db:1"]);
+    assert.match(result.prompts[1], /CHAT RECOMMENDATION HISTORY[\s\S]*First Pick/);
+    assert.match(result.prompts[1], /avoid repeating unless the listener asks/);
+});
+
+test("chat add follow-up offers the exact tracks recommended in the prior turn", async () => {
+    const app = loadApp();
+    const result = await vm.runInContext(`(async () => {
+        CATALOG_ITEMS = [
+            { id: "db:first", title: "First Pick", artist: "Artist A", duration: 3, tags: [] },
+            { id: "db:second", title: "Second Pick", artist: "Artist B", duration: 4, tags: [] }
+        ];
+        const prompts = [];
+        const assistantMessages = [];
+        appendMessageToFeed = (...args) => {
+            if (args[0] === "assistant") assistantMessages.push(args);
+        };
+        requestChatResponse = async (instruction, prompt) => {
+            prompts.push(prompt);
+            return {
+                reply: "Try db:first and db:second.",
+                recommended_track_ids: [],
+                suggested_queue_additions: []
+            };
+        };
+        document.getElementById("chatTextInput").value = "Yeah, let's hear more.";
+        await sendChatMessage();
+        document.getElementById("chatTextInput").value = "Let's add them all!";
+        await sendChatMessage();
+        return {
+            prompts,
+            followUp: assistantMessages[1],
+            normalized: normalizeChatQueueAdditions(assistantMessages[1][3], assistantMessages[1][4])
+        };
+    })()`, app);
+
+    assert.equal(result.prompts.length, 1, "the deterministic add follow-up should not depend on another model response");
+    assert.match(result.prompts[0], /MOST RECENT CHAT RECOMMENDATIONS/);
+    assert.deepEqual(
+        Array.from(result.followUp[3], track => track.content_id),
+        ["db:first", "db:second"]
+    );
+    assert.deepEqual(
+        Array.from(result.followUp[4].eligibleTrackIds),
+        ["db:first", "db:second"]
+    );
+    assert.deepEqual(
+        Array.from(result.normalized, track => track.content_id),
+        ["db:first", "db:second"]
+    );
+    assert.match(result.followUp[1], /select the add-to-queue button to confirm/);
+});
+
+test("similar-song chat uses only generated tracks outside the queue and reference song", async () => {
+    const app = loadApp();
+    const result = await vm.runInContext(`(async () => {
+        CATALOG_ITEMS = [
+            { id: "db:reference", title: "Reference Song", artist: "Artist A", duration: 3, tags: [] },
+            { id: "db:queued", title: "Queued Song", artist: "Artist B", duration: 3, tags: [] },
+            { id: "db:candidate", title: "Eligible Song", artist: "Artist C", duration: 4, tags: ["genre:indie"] }
+        ];
+        LAST_GENERATED_TRACK_POOL = CATALOG_ITEMS.slice();
+        LAST_RECOMMENDATION_DATA = {
+            recommendations: [{ id: "db:queued", title: "Queued Song", artist: "Artist B", reason: "Current queue." }]
+        };
+        const prompts = [];
+        const actions = [];
+        appendMessageToFeed = (...args) => actions.push(args);
+        requestChatResponse = async (instruction, prompt) => {
+            prompts.push(prompt);
+            return {
+                reply: "Try Eligible Song.",
+                recommended_track_ids: ["db:reference", "db:queued", "db:candidate"],
+                suggested_queue_additions: [
+                    { content_id: "db:reference" },
+                    { content_id: "db:queued" },
+                    { content_id: "db:candidate", reason: "Similar sound." }
+                ]
+            };
+        };
+        document.getElementById("chatTextInput").value = "Recommend songs similar to Reference Song.";
+        await sendChatMessage();
+        return { prompt: prompts[0], queueContext: actions[1][4], history: CHAT_RECOMMENDED_TRACK_IDS };
+    })()`, app);
+
+    assert.match(result.prompt, /SIMILARITY REFERENCE TRACKS[\s\S]*Reference Song/);
+    const poolSection = result.prompt.split("GENERATED CANDIDATE POOL")[1].split("ACTIVE QUEUE ITEMS")[0];
+    assert.match(poolSection, /Eligible Song/);
+    assert.doesNotMatch(poolSection, /Queued Song/);
+    assert.deepEqual(Array.from(result.queueContext.eligibleTrackIds), ["db:candidate"]);
+    assert.deepEqual(Array.from(result.queueContext.excludedTrackIds), ["db:reference"]);
+    assert.deepEqual(Array.from(result.history), ["db:candidate"]);
+});
+
+test("repetition feedback escalates prior playback-similarity context without repeating tracks", async () => {
+    const app = loadApp();
+    const result = await vm.runInContext(`(async () => {
+        CATALOG_ITEMS = [
+            { id: "db:playing", title: "Current Song", artist: "Artist A", duration: 3, tags: [] },
+            { id: "db:repeat", title: "Already Suggested", artist: "Artist B", duration: 3, tags: [] },
+            { id: "db:fresh", title: "Fresh Candidate", artist: "Artist C", duration: 4, tags: [] }
+        ];
+        LAST_GENERATED_TRACK_POOL = CATALOG_ITEMS.slice();
+        LAST_RECOMMENDATION_DATA = {
+            recommendations: [{ id: "db:playing", title: "Current Song", artist: "Artist A" }]
+        };
+        YOUTUBE_PREVIEW_QUEUE = [CATALOG_ITEMS[0]];
+        YOUTUBE_ACTIVE_TRACK_ID = "db:playing";
+        const prompts = [];
+        const assistantMessages = [];
+        appendMessageToFeed = (...args) => {
+            if (args[0] === "assistant") assistantMessages.push(args);
+        };
+        let calls = 0;
+        requestChatResponse = async (instruction, prompt) => {
+            prompts.push(prompt);
+            calls++;
+            return calls === 1
+                ? { reply: "Try Already Suggested.", recommended_track_ids: ["db:repeat"] }
+                : {
+                    reply: "You're right. Try Fresh Candidate instead.",
+                    recommended_track_ids: ["db:repeat", "db:fresh"],
+                    suggested_queue_additions: [
+                        { content_id: "db:repeat" },
+                        { content_id: "db:fresh" }
+                    ]
+                };
+        };
+        document.getElementById("chatTextInput").value = "Can you find songs like the one playing right now?";
+        await sendChatMessage();
+        document.getElementById("chatTextInput").value = "Hey, those are just the same things you said before.";
+        await sendChatMessage();
+        const poolSection = prompts[1].split("GENERATED CANDIDATE POOL")[1].split("ACTIVE QUEUE ITEMS")[0];
+        return {
+            prompt: prompts[1],
+            poolSection,
+            queueContext: assistantMessages[1][4],
+            additions: normalizeChatQueueAdditions(assistantMessages[1][3], assistantMessages[1][4]),
+            latestRecommendations: CHAT_LAST_RECOMMENDATION_IDS
+        };
+    })()`, app);
+
+    assert.match(result.prompt, /SIMILARITY REFERENCE TRACKS[\s\S]*Current Song/);
+    assert.match(result.poolSection, /Fresh Candidate/);
+    assert.doesNotMatch(result.poolSection, /Already Suggested|Current Song/);
+    assert.deepEqual(Array.from(result.queueContext.eligibleTrackIds), ["db:fresh"]);
+    assert.deepEqual(Array.from(result.queueContext.excludedTrackIds), ["db:playing"]);
+    assert.deepEqual(Array.from(result.additions, track => track.content_id), ["db:fresh"]);
+    assert.deepEqual(Array.from(result.latestRecommendations), ["db:fresh"]);
+});
+
+test("new preference popups offer confirmation and dismissal actions", () => {
+    const app = loadApp();
+    const result = vm.runInContext(`(() => {
+        const created = [];
+        document.createElement = () => {
+            const handlers = {};
+            const attributes = {};
+            const element = {
+                children: [],
+                classList: { add() {}, remove() {} },
+                appendChild(child) { this.children.push(child); },
+                addEventListener(event, handler) { handlers[event] = handler; },
+                setAttribute(name, value) { attributes[name] = value; },
+                remove() { this.removed = true; },
+                handlers,
+                attributes
+            };
+            created.push(element);
+            return element;
+        };
+        document.getElementById("toastContainer").appendChild = () => {};
+        window.setTimeout = () => 1;
+        PENDING_TASTE_INSIGHTS = ["Likes mellow jazz"];
+        let confirmed = null;
+        let dismissed = null;
+        confirmTasteInsight = index => { confirmed = index; };
+        removePendingTasteInsight = index => { dismissed = index; };
+        showTasteInsightToast("Likes mellow jazz");
+        const buttons = created.filter(element => element.attributes["aria-label"]);
+        buttons.find(element => element.attributes["aria-label"] === "Confirm preference").handlers.click();
+        buttons.find(element => element.attributes["aria-label"] === "Dismiss preference suggestion").handlers.click();
+        return { confirmed, dismissed, text: created.some(element => element.textContent === "Likes mellow jazz") };
+    })()`, app);
+
+    assert.equal(result.confirmed, 0);
+    assert.equal(result.dismissed, 0);
+    assert.equal(result.text, true);
 });
 
 test("direct top and favorite artist questions use the sample field without guessing", async () => {

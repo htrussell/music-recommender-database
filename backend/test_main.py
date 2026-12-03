@@ -525,6 +525,74 @@ class ReadOnlyQueryValidationTests(unittest.TestCase):
         self.assertEqual(response["catalog"], [])
         self.assertEqual(response["catalog_source"], "none")
 
+    def test_playback_state_takes_precedence_over_queue_order(self) -> None:
+        playback_context = (
+            'CURRENT PLAYBACK STATE (authoritative): '
+            '{"status":"playing","title":"Second Song","artist":"Artist B"}'
+        )
+        queue_context = (
+            'ACTIVE QUEUE ITEMS (authoritative): '
+            '[{"title":"First Song","artist":"Artist A"},{"title":"Second Song","artist":"Artist B"}]'
+        )
+        with (
+            patch("main.generate_catalog_tool", return_value={"tool": "no_catalog", "arguments": {}}),
+            patch("main.call_cloudflare_worker", return_value={"reply": "Second Song by Artist B is playing."}) as model,
+        ):
+            assistant_json(
+                AssistantRequest(
+                    systemInstruction="You are the taste concierge.",
+                    userContent=(
+                        f"{playback_context}\n{queue_context}\n"
+                        "NEW LISTENER MESSAGE:\nWhat song is currently playing?"
+                    ),
+                    task="chat",
+                )
+            )
+
+        self.assertIn("Second Song", model.call_args.args[1])
+        self.assertIn("do not substitute the first or next ACTIVE QUEUE ITEMS song", model.call_args.args[0])
+
+    def test_similar_song_chat_uses_the_generated_candidate_pool(self) -> None:
+        user_content = (
+            'SIMILARITY REFERENCE TRACKS: [{"title":"Reference Song","artist":"Artist A"}]\n'
+            'GENERATED CANDIDATE POOL: [{"id":"db:2","title":"Different Song","artist":"Artist B"}]\n'
+            'ACTIVE QUEUE ITEMS: [{"title":"Queued Song","artist":"Artist C"}]\n'
+            "NEW LISTENER MESSAGE: Find similar songs."
+        )
+        with (
+            patch("main.generate_catalog_tool", return_value={"tool": "no_catalog", "arguments": {}}),
+            patch("main.call_cloudflare_worker", return_value={"reply": "Different Song by Artist B."}) as model,
+        ):
+            assistant_json(
+                AssistantRequest(
+                    systemInstruction="You are the taste concierge.",
+                    userContent=user_content,
+                    task="chat",
+                )
+            )
+
+        self.assertIn("choose only from GENERATED CANDIDATE POOL", model.call_args.args[0])
+        self.assertIn("Do not recommend SIMILARITY REFERENCE TRACKS or ACTIVE QUEUE ITEMS", model.call_args.args[0])
+
+    def test_chat_queue_additions_require_catalog_ids_and_confirmation(self) -> None:
+        with (
+            patch("main.generate_catalog_tool", return_value={"tool": "no_catalog", "arguments": {}}),
+            patch("main.call_cloudflare_worker", return_value={"reply": "I can suggest songs, but cannot add them from chat."}) as model,
+        ):
+            assistant_json(
+                AssistantRequest(
+                    systemInstruction="You are the taste concierge.",
+                    userContent="Recommend some songs and add them to my queue.",
+                    task="chat",
+                )
+            )
+
+        self.assertIn("suggested_queue_additions only with exact content_id values", model.call_args.args[0])
+        self.assertIn("must click the displayed add button", model.call_args.args[0])
+        self.assertIn("avoid tracks listed in CHAT RECOMMENDATION HISTORY", model.call_args.args[0])
+        self.assertIn("add recommendations from the immediately preceding assistant turn", model.call_args.args[0])
+        self.assertIn("recommended_track_ids", model.call_args.args[0])
+
     def test_cloudflare_worker_receives_model_and_chat_messages(self) -> None:
         with patch("main.httpx.post") as worker:
             worker.return_value.json.return_value = {"result": '{"reply":"Hello!"}'}
@@ -992,6 +1060,86 @@ class ReadOnlyQueryValidationTests(unittest.TestCase):
         self.assertEqual(worker.call_count, 2)
         self.assertEqual(worker.call_args_list[0].kwargs["model"], CHAT_MODEL)
         self.assertEqual(worker.call_args_list[1].kwargs["model"], "gemma")
+        self.assertEqual(response["model"], "gemma")
+
+    def test_chat_granite_can_request_a_gemma_second_opinion(self) -> None:
+        request = AssistantRequest(
+            systemInstruction='Return chat JSON with a "consult_gemma" routing field.',
+            userContent="The listener says the conversation is not helping.",
+            task="chat",
+        )
+        with (
+            patch("main.fetch_catalog_for_request", return_value=([], "none")),
+            patch(
+                "main.call_cloudflare_worker",
+                side_effect=[
+                    {"reply": "I am not sure I understood.", "consult_gemma": True},
+                    {"reply": "Let me try a clearer approach.", "consult_gemma": False},
+                ],
+            ) as worker,
+        ):
+            response = assistant_json(request)
+
+        self.assertEqual(worker.call_count, 2)
+        self.assertEqual(worker.call_args_list[0].kwargs["model"], "granite")
+        self.assertIn("genuinely very uncertain", worker.call_args_list[0].args[0])
+        self.assertEqual(worker.call_args_list[1].kwargs["model"], "gemma")
+        self.assertIn("GRANITE FIRST RESPONSE FOR REVIEW", worker.call_args_list[1].args[1])
+        self.assertIn("second opinion", worker.call_args_list[1].args[0])
+        self.assertEqual(response["result"], {"reply": "Let me try a clearer approach."})
+        self.assertEqual(response["model"], "gemma")
+
+    def test_chat_does_not_escalate_when_granite_does_not_request_it(self) -> None:
+        request = AssistantRequest(
+            systemInstruction="Return a conversational JSON reply.",
+            userContent=(
+                "CONVERSATION HISTORY:\n"
+                "Listener: Hey, those are just the same things you said before.\n"
+                'NEW LISTENER MESSAGE:\n"Thanks for the recommendation."'
+            ),
+            task="chat",
+        )
+        with (
+            patch("main.fetch_catalog_for_request", return_value=([], "none")),
+            patch(
+                "main.call_cloudflare_worker",
+                return_value={"reply": "You're welcome."},
+            ) as worker,
+        ):
+            response = assistant_json(request)
+
+        worker.assert_called_once()
+        self.assertEqual(worker.call_args.kwargs["model"], "granite")
+        self.assertEqual(response["model"], "granite")
+
+    def test_chat_repetition_callout_forces_a_gemma_second_opinion(self) -> None:
+        request = AssistantRequest(
+            systemInstruction="Return a conversational JSON reply.",
+            userContent=(
+                "CONVERSATION HISTORY:\n"
+                "Listener: Can you find songs like the one playing now?\n"
+                "Concierge: Here are the same suggestions again.\n"
+                'NEW LISTENER MESSAGE:\n"Hey those are just the same things you said before."'
+            ),
+            task="chat",
+        )
+        with (
+            patch("main.fetch_catalog_for_request", return_value=([], "none")),
+            patch(
+                "main.call_cloudflare_worker",
+                side_effect=[
+                    {"reply": "Here are those suggestions again."},
+                    {"reply": "You're right. Let me give you a fresh set."},
+                ],
+            ) as worker,
+        ):
+            response = assistant_json(request)
+
+        self.assertEqual(worker.call_count, 2)
+        self.assertEqual(worker.call_args_list[0].kwargs["model"], "granite")
+        self.assertEqual(worker.call_args_list[1].kwargs["model"], "gemma")
+        self.assertIn("do not repeat the offending titles", worker.call_args_list[1].args[0])
+        self.assertEqual(response["result"]["reply"], "You're right. Let me give you a fresh set.")
         self.assertEqual(response["model"], "gemma")
 
     def test_recommendation_retries_with_chat_model_when_completion_is_empty(self) -> None:
