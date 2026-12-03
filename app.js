@@ -10,6 +10,12 @@
         let CHAT_LAST_RECOMMENDATION_IDS = [];
         let CHAT_REQUEST_IN_FLIGHT = false;
         let CHAT_LAST_MODEL = null;
+        let AI_PROVIDER = "cloud";
+        let OLLAMA_MODELS = [];
+        let OLLAMA_MODELS_LOADED = false;
+        let LOCAL_PRIMARY_MODEL = "";
+        let LOCAL_FALLBACK_MODEL = "";
+        let OLLAMA_SERVER_ADDRESS = "";
         let CONFIRMED_TASTE_INSIGHTS = [];
         let PENDING_TASTE_INSIGHTS = [];
         let AUTO_CONFIRM_PREFERENCES = false;
@@ -72,6 +78,7 @@
                     showToast(`Could not read auto-confirm setting: ${err.message}`, "error");
                 }
                 checkLocalAiStatus();
+                initializeAiModelControls();
                 loadScenario(1, false);
                 try {
                     if (sessionStorage.getItem("goalModeWelcomeComplete") === "1") showMainView();
@@ -249,7 +256,7 @@
                 badge.className = "service-status is-ready";
                 badge.textContent = "Ready";
                 badge.title = data.model;
-                if (!CHAT_LAST_MODEL) {
+                if (!CHAT_LAST_MODEL && AI_PROVIDER === "cloud") {
                     document.getElementById("chatModelStatus").textContent = data.chat_model
                         ? `Chat model: ${data.chat_model} (default; may fall back)`
                         : "Chat model unavailable";
@@ -257,7 +264,153 @@
             } catch (err) {
                 badge.className = "service-status is-unavailable";
                 badge.textContent = "AI unavailable";
-                if (!CHAT_LAST_MODEL) document.getElementById("chatModelStatus").textContent = "Chat service unavailable";
+                if (!CHAT_LAST_MODEL && AI_PROVIDER === "cloud") {
+                    document.getElementById("chatModelStatus").textContent = "Chat service unavailable";
+                }
+            }
+        }
+
+        function saveAiModelSettings() {
+            try {
+                sessionStorage.setItem("aiModelSettings", JSON.stringify({
+                    provider: AI_PROVIDER,
+                    primaryModel: LOCAL_PRIMARY_MODEL,
+                    fallbackModel: LOCAL_FALLBACK_MODEL,
+                    serverAddress: document.getElementById("ollamaServerAddress")?.value.trim() || ""
+                }));
+            } catch (err) {
+                showToast(`Could not save AI model settings: ${err.message}`, "error");
+            }
+        }
+
+        function initializeAiModelControls() {
+            try {
+                const saved = JSON.parse(sessionStorage.getItem("aiModelSettings") || "{}");
+                AI_PROVIDER = saved.provider === "local" ? "local" : "cloud";
+                LOCAL_PRIMARY_MODEL = typeof saved.primaryModel === "string" ? saved.primaryModel : "";
+                LOCAL_FALLBACK_MODEL = typeof saved.fallbackModel === "string" ? saved.fallbackModel : "";
+                OLLAMA_SERVER_ADDRESS = typeof saved.serverAddress === "string" ? saved.serverAddress : "";
+            } catch (err) {
+                showToast(`Could not read AI model settings: ${err.message}`, "error");
+            }
+            const providerSelect = document.getElementById("aiProviderSelect");
+            if (providerSelect) providerSelect.value = AI_PROVIDER;
+            const addressInput = document.getElementById("ollamaServerAddress");
+            if (addressInput) addressInput.value = OLLAMA_SERVER_ADDRESS;
+            updateAiModelMenu();
+            if (AI_PROVIDER === "local") refreshOllamaModels();
+        }
+
+        function updateAiModelMenu() {
+            const providerSelect = document.getElementById("aiProviderSelect");
+            const cloudSettings = document.getElementById("cloudModelSettings");
+            const localSettings = document.getElementById("localModelSettings");
+            const summary = document.getElementById("aiModelMenuSummary");
+            if (providerSelect) providerSelect.value = AI_PROVIDER;
+            if (cloudSettings) cloudSettings.classList.toggle("hidden", AI_PROVIDER !== "cloud");
+            if (localSettings) localSettings.classList.toggle("hidden", AI_PROVIDER !== "local");
+            if (summary) summary.textContent = AI_PROVIDER === "local" ? "Local · Ollama" : "Cloud";
+            if (!CHAT_LAST_MODEL) {
+                document.getElementById("chatModelStatus").textContent = AI_PROVIDER === "local"
+                    ? "Local provider selected; choose an installed model."
+                    : "Chat model: Granite (default; may fall back)";
+            }
+            if (AI_PROVIDER === "cloud") {
+                document.getElementById("aiModelSettingsStatus").textContent =
+                    "Chat uses Granite; recommendations use Gemma. Cloud retries with the alternate model.";
+            }
+        }
+
+        function changeAiProvider(provider) {
+            if (provider !== "cloud" && provider !== "local") return;
+            AI_PROVIDER = provider;
+            saveAiModelSettings();
+            updateAiModelMenu();
+            if (provider === "local") {
+                refreshOllamaModels();
+            }
+        }
+
+        function renderOllamaModelOptions() {
+            const primary = document.getElementById("localPrimaryModel");
+            const fallback = document.getElementById("localFallbackModel");
+            if (!primary || !fallback) return;
+            const option = (model) => `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`;
+            primary.innerHTML = `<option value="">Choose primary model</option>${OLLAMA_MODELS.map(option).join("")}`;
+            primary.value = OLLAMA_MODELS.includes(LOCAL_PRIMARY_MODEL) ? LOCAL_PRIMARY_MODEL : "";
+            fallback.innerHTML = `<option value="">No fallback</option>${OLLAMA_MODELS
+                .filter(model => model !== primary.value)
+                .map(option)
+                .join("")}`;
+            fallback.value = OLLAMA_MODELS.includes(LOCAL_FALLBACK_MODEL) &&
+                LOCAL_FALLBACK_MODEL !== primary.value
+                ? LOCAL_FALLBACK_MODEL
+                : "";
+            if (OLLAMA_MODELS_LOADED) {
+                LOCAL_PRIMARY_MODEL = primary.value;
+                LOCAL_FALLBACK_MODEL = fallback.value;
+            }
+        }
+
+        function updateLocalModelSelection() {
+            const primary = document.getElementById("localPrimaryModel");
+            const fallback = document.getElementById("localFallbackModel");
+            LOCAL_PRIMARY_MODEL = primary?.value || "";
+            LOCAL_FALLBACK_MODEL = fallback?.value || "";
+            renderOllamaModelOptions();
+            saveAiModelSettings();
+            if (AI_PROVIDER === "local") {
+                document.getElementById("aiModelSettingsStatus").textContent = LOCAL_PRIMARY_MODEL
+                    ? `Using ${LOCAL_PRIMARY_MODEL}${LOCAL_FALLBACK_MODEL ? ` with ${LOCAL_FALLBACK_MODEL} as fallback` : ""}.`
+                    : "Choose an installed primary model to use Local mode.";
+            }
+        }
+
+        function ollamaAddressChanged() {
+            OLLAMA_SERVER_ADDRESS = document.getElementById("ollamaServerAddress").value.trim();
+            OLLAMA_MODELS = [];
+            OLLAMA_MODELS_LOADED = false;
+            renderOllamaModelOptions();
+            saveAiModelSettings();
+            document.getElementById("aiModelSettingsStatus").textContent =
+                "Address changed. Refresh installed models before using Local mode.";
+        }
+
+        async function refreshOllamaModels() {
+            const status = document.getElementById("aiModelSettingsStatus");
+            status.textContent = "Checking Ollama for installed models...";
+            OLLAMA_MODELS_LOADED = false;
+            try {
+                const addressInput = document.getElementById("ollamaServerAddress");
+                OLLAMA_SERVER_ADDRESS = addressInput?.value.trim() || "";
+                const query = OLLAMA_SERVER_ADDRESS
+                    ? `?ollamaUrl=${encodeURIComponent(OLLAMA_SERVER_ADDRESS)}`
+                    : "";
+                const response = await fetch(`/api/ai/models${query}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || `Ollama model service HTTP ${response.status}`);
+                if (!Array.isArray(data.localModels) ||
+                    data.localModels.some(model => typeof model !== "string") ||
+                    typeof data.ollamaUrl !== "string") {
+                    throw new Error("The Ollama service returned an invalid model list.");
+                }
+                OLLAMA_MODELS = [...new Set(data.localModels)];
+                OLLAMA_MODELS_LOADED = true;
+                OLLAMA_SERVER_ADDRESS = data.ollamaUrl;
+                if (addressInput && !addressInput.value.trim()) addressInput.value = OLLAMA_SERVER_ADDRESS;
+                renderOllamaModelOptions();
+                if (!OLLAMA_MODELS.length) {
+                    status.textContent = "Ollama is running, but no models are installed. Install a model and refresh.";
+                } else if (!LOCAL_PRIMARY_MODEL) {
+                    status.textContent = "Choose an installed primary model. The second model is an optional fallback.";
+                } else {
+                    status.textContent = `Using ${LOCAL_PRIMARY_MODEL}${LOCAL_FALLBACK_MODEL ? ` with ${LOCAL_FALLBACK_MODEL} as fallback` : ""}.`;
+                }
+                saveAiModelSettings();
+            } catch (err) {
+                OLLAMA_MODELS = [];
+                renderOllamaModelOptions();
+                status.textContent = `Could not load Ollama models: ${err.message}`;
             }
         }
 
@@ -1041,18 +1194,47 @@
                 .join("\n");
         }
 
+        function getAiProviderRequestFields() {
+            if (AI_PROVIDER === "cloud") return {};
+            const localModels = AI_PROVIDER === "local"
+                ? [LOCAL_PRIMARY_MODEL, LOCAL_FALLBACK_MODEL].filter(Boolean)
+                : [];
+            if (AI_PROVIDER === "local" && !OLLAMA_MODELS_LOADED) {
+                throw new Error(document.getElementById("aiModelSettingsStatus").textContent ||
+                    "Ollama is unavailable. Check the service and refresh the model list.");
+            }
+            if (AI_PROVIDER === "local" && !localModels.length) {
+                throw new Error(OLLAMA_MODELS_LOADED && !OLLAMA_MODELS.length
+                    ? document.getElementById("aiModelSettingsStatus").textContent
+                    : "Choose an installed primary Ollama model before sending this request.");
+            }
+            return {
+                provider: "local",
+                localModels,
+                ollamaUrl: document.getElementById("ollamaServerAddress").value.trim() || null
+            };
+        }
+
         async function requestAiJson(systemInstruction, userContent, task = "recommendation", skipCatalog = false) {
+            const requestBody = {
+                systemInstruction,
+                userContent,
+                task,
+                skipCatalog,
+                ...getAiProviderRequestFields()
+            };
             const response = await fetch("/api/ai/json", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ systemInstruction, userContent, task, skipCatalog })
+                body: JSON.stringify(requestBody)
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.detail || `Local recommendation service HTTP ${response.status}`);
             if (!data.result || typeof data.result !== "object") throw new Error("Local recommendation service returned an invalid response.");
             if (task === "chat" && typeof data.model === "string" && data.model) {
                 CHAT_LAST_MODEL = data.model;
-                document.getElementById("chatModelStatus").textContent = `Last AI reply: ${data.model}`;
+                const providerLabel = data.provider === "local" ? " (Ollama)" : "";
+                document.getElementById("chatModelStatus").textContent = `Last AI reply: ${data.model}${providerLabel}`;
             }
             if (Array.isArray(data.catalog)) mergeDatabaseCatalogRows(data.catalog);
             return data.result;
@@ -2107,10 +2289,16 @@ Return only JSON: {"recommendations":[{"content_id":"EXACT_ID","reason":"brief g
             status.textContent = "Searching YouTube…";
             const durationSeconds = youtubeExpectedDuration(item);
             try {
+                const requestBody = {
+                    title: item.title,
+                    artist: item.artist,
+                    duration_seconds: durationSeconds,
+                    ...getAiProviderRequestFields()
+                };
                 const response = await fetch("/api/youtube/preview", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ title: item.title, artist: item.artist, duration_seconds: durationSeconds })
+                    body: JSON.stringify(requestBody)
                 });
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.detail || "YouTube search failed.");

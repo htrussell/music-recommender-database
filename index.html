@@ -35,6 +35,57 @@
         <!-- Tab Switching Controls -->
         <div class="header-actions">
         <button id="resetSetupBtn" type="button" class="reset-setup" onclick="resetPersonalization()" disabled><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset setup</button>
+        <button id="aiModelMenuSummary" type="button" popovertarget="aiModelSettingsPanel"
+            class="cursor-pointer text-slate-300 hover:text-white text-xs px-2.5 py-1.5 rounded bg-slate-700/50 hover:bg-slate-700 transition">
+            Cloud
+        </button>
+        <div id="aiModelSettingsPanel" popover="auto"
+            class="fixed top-16 right-6 z-50 w-72 rounded-xl border border-slate-600 bg-slate-900 p-3 shadow-xl space-y-3">
+            <label for="aiProviderSelect" class="block text-[11px] text-slate-300">
+                Model provider
+                <select id="aiProviderSelect" onchange="changeAiProvider(this.value)"
+                    class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-purple-500">
+                    <option value="cloud">Cloud</option>
+                    <option value="local">Local (Ollama)</option>
+                </select>
+            </label>
+            <div id="cloudModelSettings" class="text-[11px] text-slate-400 leading-relaxed">
+                Cloud uses Granite for chat and Gemma for recommendations, with the alternate model as fallback.
+            </div>
+            <div id="localModelSettings" class="hidden space-y-2">
+                <label for="ollamaServerAddress" class="block text-[11px] text-slate-300">
+                    Ollama serve address
+                    <input id="ollamaServerAddress" type="text" inputmode="url"
+                        placeholder="Blank uses the internal default"
+                        onchange="ollamaAddressChanged()"
+                        class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-purple-500">
+                    <span class="mt-1 block text-[10px] text-slate-500">
+                        Enter a local/private Ollama URL or leave blank for the internal server.
+                    </span>
+                </label>
+                <label for="localPrimaryModel" class="block text-[11px] text-slate-300">
+                    Primary model
+                    <select id="localPrimaryModel" onchange="updateLocalModelSelection()"
+                        class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-purple-500">
+                        <option value="">Choose primary model</option>
+                    </select>
+                </label>
+                <label for="localFallbackModel" class="block text-[11px] text-slate-300">
+                    Optional fallback
+                    <select id="localFallbackModel" onchange="updateLocalModelSelection()"
+                        class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-purple-500">
+                        <option value="">No fallback</option>
+                    </select>
+                </label>
+                <button type="button" onclick="refreshOllamaModels()"
+                    class="text-[11px] text-purple-300 hover:text-purple-200 underline underline-offset-2">
+                    Refresh installed models
+                </button>
+            </div>
+            <p id="aiModelSettingsStatus" class="text-[10px] text-slate-400 leading-relaxed" role="status" aria-live="polite">
+                Chat uses Granite; recommendations use Gemma. Cloud retries with the alternate model.
+            </p>
+        </div>
         <div id="mainNavigation" class="hidden flex items-center gap-2 mt-3 sm:mt-0" role="tablist" aria-label="Music tools">
             <button id="tabBtnPrototype" onclick="switchTab('prototype')" 
                 class="tab-active px-4 py-2 text-xs font-semibold rounded-lg text-white transition flex items-center space-x-2" role="tab" aria-selected="true">

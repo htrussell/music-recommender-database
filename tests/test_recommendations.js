@@ -184,14 +184,72 @@ test("preferences appear before session details in the chat sidebar", () => {
     assert.ok(sessionPosition > preferencesPosition);
 });
 
+test("model provider selector is in the global navigation header", () => {
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    const headerStart = html.indexOf("<!-- Navigation Header -->");
+    const headerEnd = html.indexOf("</header>", headerStart);
+    const selectorPosition = html.indexOf('id="aiModelMenuSummary"');
+    const chatPosition = html.indexOf('<main id="chatTabView"');
+
+    assert.ok(selectorPosition > headerStart);
+    assert.ok(selectorPosition < headerEnd);
+    assert.ok(selectorPosition < chatPosition);
+});
+
 test("chat model label uses the model that actually produced the reply", async () => {
     const app = loadApp();
-    const label = await vm.runInContext(`(async () => {
-        fetch = async () => ({ok:true, json:async () => ({result:{reply:"Hi"}, model:"gemma"})});
+    const result = await vm.runInContext(`(async () => {
+        let body;
+        fetch = async (_url, options) => {
+            body = JSON.parse(options.body);
+            return {ok:true, json:async () => ({result:{reply:"Hi"}, model:"gemma"})};
+        };
         await requestAiJson("system", "hello", "chat");
-        return document.getElementById("chatModelStatus").textContent;
+        return JSON.stringify({
+            label: document.getElementById("chatModelStatus").textContent,
+            body
+        });
     })()`, app);
-    assert.equal(label, "Last AI reply: gemma");
+    const parsed = JSON.parse(result);
+    assert.equal(parsed.label, "Last AI reply: gemma");
+    assert.deepEqual(parsed.body, {
+        systemInstruction: "system",
+        userContent: "hello",
+        task: "chat",
+        skipCatalog: false
+    });
+});
+
+test("local AI requests send the selected Ollama primary and fallback models", async () => {
+    const app = loadApp();
+    const payload = await vm.runInContext(`(async () => {
+        AI_PROVIDER = "local";
+        OLLAMA_MODELS = ["qwen3:latest", "gemma3:latest"];
+        OLLAMA_MODELS_LOADED = true;
+        LOCAL_PRIMARY_MODEL = "qwen3:latest";
+        LOCAL_FALLBACK_MODEL = "gemma3:latest";
+        document.getElementById("ollamaServerAddress").value = "http://host.docker.internal:11434";
+        let captured;
+        fetch = async (url, options) => {
+            captured = { url, body: JSON.parse(options.body) };
+            return { ok: true, json: async () => ({ result: { recommendations: [] } }) };
+        };
+        await requestAiJson("system", "recommend music");
+        return JSON.stringify(captured);
+    })()`, app);
+
+    assert.deepEqual(JSON.parse(payload), {
+        url: "/api/ai/json",
+        body: {
+            systemInstruction: "system",
+            userContent: "recommend music",
+            task: "recommendation",
+            skipCatalog: false,
+            provider: "local",
+            localModels: ["qwen3:latest", "gemma3:latest"],
+            ollamaUrl: "http://host.docker.internal:11434"
+        }
+    });
 });
 
 test("YouTube preview embeds only validated results and escapes result labels", async () => {

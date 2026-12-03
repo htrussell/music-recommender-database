@@ -13,13 +13,16 @@ from main import (
     CHAT_MODEL,
     EMBEDDING_MODEL,
     MODEL,
+    OLLAMA_URL,
     SQL_MODEL,
     TrackIdentity,
     TrackVerificationRequest,
     YouTubePreviewRequest,
     app,
+    ai_models,
     assistant_json,
     call_cloudflare_worker,
+    call_ollama,
     catalog_candidates,
     clean_json,
     extract_youtube_playlist_id,
@@ -29,6 +32,9 @@ from main import (
     embed_text,
     load_demo_profile,
     load_youtube_playlist,
+    list_ollama_models,
+    resolve_ollama_url,
+    select_request_models,
     semantic_catalog_candidates,
     verify_discovered_tracks,
     validate_read_query,
@@ -1403,6 +1409,29 @@ class YouTubePreviewTests(unittest.TestCase):
         self.assertEqual(model.call_args.kwargs["model"], CHAT_MODEL)
         self.assertNotIn("test-key", str(model.call_args))
 
+    def test_local_provider_uses_the_global_ollama_selection(self) -> None:
+        request = YouTubePreviewRequest(
+            title="Song",
+            artist="Artist",
+            duration_seconds=120,
+            provider="local",
+            localModels=["qwen3:latest", "gemma3:latest"],
+            ollamaUrl="http://host.docker.internal:11434",
+        )
+        with (
+            patch.dict("os.environ", {"YOUTUBE_API_KEY": "test-key"}),
+            patch("main.httpx.get", side_effect=[self.response, self.details]),
+            patch("main.list_ollama_models", return_value=["qwen3:latest", "gemma3:latest"]),
+            patch("main.call_ollama", return_value={"video_id": "abcdefghijk", "confidence": "high"}) as model,
+            patch("main.call_cloudflare_worker") as cloud,
+        ):
+            result = find_youtube_preview(request)
+
+        self.assertEqual(result["suggested_video_id"], "abcdefghijk")
+        self.assertEqual(model.call_args.kwargs["model"], "qwen3:latest")
+        self.assertEqual(model.call_args.kwargs["ollama_url"], "http://host.docker.internal:11434")
+        cloud.assert_not_called()
+
     def test_missing_key_and_search_errors_are_explicit(self) -> None:
         with patch.dict("os.environ", {"YOUTUBE_API_KEY": ""}):
             with self.assertRaises(HTTPException) as error:
@@ -1540,6 +1569,173 @@ class YouTubePreviewTests(unittest.TestCase):
             self.assertEqual(result["candidates"][0]["duration_match"], matches)
             self.assertEqual(result["suggested_video_id"], "abcdefghijk" if matches else None)
             self.assertEqual(model.called, matches)
+
+
+class LocalModelProviderTests(unittest.TestCase):
+    def test_model_list_endpoint_returns_installed_ollama_models(self) -> None:
+        response = httpx.Response(
+            200,
+            json={"models": [{"name": "qwen3:latest"}, {"name": "gemma3:latest"}]},
+            request=httpx.Request("GET", "http://ollama:11434/api/tags"),
+        )
+        with patch("main.httpx.get", return_value=response):
+            self.assertEqual(
+                ai_models(),
+                {
+                    "localModels": ["qwen3:latest", "gemma3:latest"],
+                    "ollamaUrl": OLLAMA_URL.rstrip("/"),
+                },
+            )
+
+    def test_local_ollama_addresses_allow_internal_and_private_hosts(self) -> None:
+        self.assertEqual(
+            resolve_ollama_url("http://host.docker.internal:11434"),
+            "http://host.docker.internal:11434",
+        )
+        self.assertEqual(
+            resolve_ollama_url("http://192.168.1.40:11434"),
+            "http://192.168.1.40:11434",
+        )
+        self.assertEqual(resolve_ollama_url(""), OLLAMA_URL.rstrip("/"))
+
+    def test_local_ollama_addresses_reject_public_hosts_and_non_root_paths(self) -> None:
+        for address in ("https://example.com", "http://192.168.1.40:11434/admin"):
+            with self.subTest(address=address), self.assertRaises(HTTPException) as error:
+                resolve_ollama_url(address)
+            self.assertEqual(error.exception.status_code, 422)
+
+    def test_model_list_endpoint_reports_ollama_unavailable(self) -> None:
+        request = httpx.Request("GET", "http://ollama:11434/api/tags")
+        with (
+            patch("main.httpx.get", side_effect=httpx.ConnectError("connection refused", request=request)),
+            self.assertRaises(HTTPException) as error,
+        ):
+            ai_models()
+
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertIn("Ollama is unavailable", error.exception.detail)
+
+    def test_local_request_accepts_one_or_two_installed_models_in_order(self) -> None:
+        request = AssistantRequest(
+            systemInstruction="Return JSON.",
+            userContent="Hello",
+            provider="local",
+            localModels=["qwen3:latest", "gemma3:latest"],
+        )
+        with patch("main.list_ollama_models", return_value=["qwen3:latest", "gemma3:latest"]):
+            self.assertEqual(
+                select_request_models(request),
+                ["qwen3:latest", "gemma3:latest"],
+            )
+
+    def test_local_request_rejects_models_that_are_not_installed(self) -> None:
+        request = AssistantRequest(
+            systemInstruction="Return JSON.",
+            userContent="Hello",
+            provider="local",
+            localModels=["missing-model"],
+        )
+        with (
+            patch("main.list_ollama_models", return_value=["qwen3:latest"]),
+            self.assertRaises(HTTPException) as error,
+        ):
+            select_request_models(request)
+
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertIn("not installed", error.exception.detail)
+
+    def test_ollama_chat_uses_selected_model_and_parses_json(self) -> None:
+        response = httpx.Response(
+            200,
+            json={"message": {"content": '{"reply":"Hello!"}'}},
+            request=httpx.Request("POST", "http://ollama:11434/api/chat"),
+        )
+        with patch("main.httpx.post", return_value=response) as ollama:
+            result = call_ollama("Return JSON.", "Say hello.", model="qwen3:latest", max_tokens=128)
+
+        self.assertEqual(result, {"reply": "Hello!"})
+        self.assertEqual(ollama.call_args.args[0], "http://ollama:11434/api/chat")
+        payload = ollama.call_args.kwargs["json"]
+        self.assertEqual(payload["model"], "qwen3:latest")
+        self.assertEqual(payload["format"], "json")
+        self.assertEqual(payload["options"]["num_predict"], 128)
+        self.assertFalse(payload["stream"])
+
+    def test_local_assistant_request_uses_selected_primary_without_cloud_fallback(self) -> None:
+        request = AssistantRequest(
+            systemInstruction="Return a reply.",
+            userContent='NEW LISTENER MESSAGE: "Hello"',
+            task="chat",
+            skipCatalog=True,
+            provider="local",
+            localModels=["qwen3:latest", "gemma3:latest"],
+            ollamaUrl="http://host.docker.internal:11434",
+        )
+        with (
+            patch("main.list_ollama_models", return_value=["qwen3:latest", "gemma3:latest"]),
+            patch("main.call_ollama", return_value={"reply": "Hi"}) as ollama,
+            patch("main.call_cloudflare_worker") as cloud,
+        ):
+            result = assistant_json(request)
+
+        self.assertEqual(result["provider"], "local")
+        self.assertEqual(result["model"], "qwen3:latest")
+        self.assertEqual(result["result"], {"reply": "Hi"})
+        self.assertEqual(ollama.call_args.kwargs["model"], "qwen3:latest")
+        self.assertEqual(ollama.call_args.kwargs["ollama_url"], "http://host.docker.internal:11434")
+        cloud.assert_not_called()
+
+    def test_local_assistant_retries_with_selected_fallback_model(self) -> None:
+        request = AssistantRequest(
+            systemInstruction="Return a reply.",
+            userContent='NEW LISTENER MESSAGE: "Hello"',
+            task="chat",
+            skipCatalog=True,
+            provider="local",
+            localModels=["qwen3:latest", "gemma3:latest"],
+        )
+        with (
+            patch("main.list_ollama_models", return_value=["qwen3:latest", "gemma3:latest"]),
+            patch(
+                "main.call_ollama",
+                side_effect=[
+                    HTTPException(status_code=502, detail="Invalid model response."),
+                    {"reply": "Hello!"},
+                ],
+            ) as ollama,
+        ):
+            result = assistant_json(request)
+
+        self.assertEqual(result["model"], "gemma3:latest")
+        self.assertEqual(ollama.call_count, 2)
+        self.assertEqual(ollama.call_args_list[0].kwargs["model"], "qwen3:latest")
+        self.assertEqual(ollama.call_args_list[1].kwargs["model"], "gemma3:latest")
+
+    def test_local_assistant_can_request_a_second_opinion_with_local_schema(self) -> None:
+        request = AssistantRequest(
+            systemInstruction='Return JSON with "consult_gemma": false.',
+            userContent='NEW LISTENER MESSAGE: "Hello"',
+            task="chat",
+            skipCatalog=True,
+            provider="local",
+            localModels=["qwen3:latest", "gemma3:latest"],
+        )
+        with (
+            patch("main.list_ollama_models", return_value=["qwen3:latest", "gemma3:latest"]),
+            patch(
+                "main.call_ollama",
+                side_effect=[
+                    {"reply": "Draft.", "consult_alternate_model": True},
+                    {"reply": "Final answer."},
+                ],
+            ) as ollama,
+        ):
+            result = assistant_json(request)
+
+        self.assertEqual(result["result"], {"reply": "Final answer."})
+        self.assertEqual(result["model"], "gemma3:latest")
+        self.assertIn('"consult_alternate_model": false', ollama.call_args_list[0].args[0])
+        self.assertNotIn('"consult_gemma": false', ollama.call_args_list[0].args[0])
 
 
 if __name__ == "__main__":

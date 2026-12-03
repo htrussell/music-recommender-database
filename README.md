@@ -256,6 +256,17 @@ use the `gemma` model key on the Cloudflare Worker at
 `https://music-rec-ai.htrussell.workers.dev`; chat and catalog/SQL planning use
 the `granite` model key. If a model returns no message content or invalid JSON, the
 API retries with the other configured model.
+Use the **Model** menu in the chat header to switch assistant chat and
+recommendation requests to **Local (Ollama)**. The menu lists installed Ollama
+models and lets you choose a primary model plus an optional fallback; Local mode
+uses the second selection when the primary response is unusable or needs a
+second opinion. Leave **Ollama serve address** blank to use the configured
+internal service URL, or enter a local/private Ollama server URL reachable from
+the API service (for example, `http://host.docker.internal:11434`). Cloud remains
+the default and its request path is unchanged. If Ollama is not running or has
+no installed models, the menu reports that directly and Local requests are not
+silently sent to Cloud. Start the configured Ollama service and use **Refresh
+installed models** after installing a model.
 Queue generation searches the local catalog using goal terms, then asks `gemma`
 to rank eligible catalog tracks. The goal takes precedence over playlist and
 sample-profile taste signals. Up to two additional ranking attempts are made;
